@@ -37,7 +37,7 @@ export interface StudioOptions {
 const MOBILE_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0";
 
-const FALLBACK_BASES = ["https://net52.cc", "https://net22.cc"];
+export const DEFAULT_NET_MIRROR_BASE_URL = "https://net89.cc";
 
 const TIMEOUT = 8000;
 const TOKEN_TTL = 12 * 60 * 60 * 1000;
@@ -48,11 +48,12 @@ export const getNetMirrorBaseUrl = async (
 ): Promise<string> => {
   try {
     const override = await providerContext?.kvStore?.get<string>("baseUrlOverride");
-    if (override && override.trim().startsWith("http")) {
-      return override.trim().replace(/\/+$/, "");
+    const baseUrl = override?.trim().replace(/\/+$/, "");
+    if (baseUrl && /^https?:\/\//i.test(baseUrl) && !/^https?:\/\/net52\.cc$/i.test(baseUrl)) {
+      return baseUrl;
     }
   } catch {}
-  return FALLBACK_BASES[0];
+  return DEFAULT_NET_MIRROR_BASE_URL;
 };
 
 export const getNetMirrorMobileHeaders = (baseUrl: string, cookieStr?: string) => {
@@ -102,7 +103,7 @@ const usableSessionToken = (value: unknown): string | undefined => {
   return token;
 };
 
-interface CachedToken { token: string; ts: number; }
+interface CachedToken { token: string; ts: number; baseUrl: string; }
 
 const unlockLocks = new Map<string, Promise<string | undefined>>();
 
@@ -153,7 +154,7 @@ export const unlockNetMirrorMobileSession = async (
     const alreadyValid = extractToken(cookiesArr);
     if (alreadyValid) {
       try {
-        await kvStore?.set(`t_hash_t_${ottCookie}`, { token: alreadyValid, ts: Date.now() });
+        await kvStore?.set(`t_hash_t_${ottCookie}`, { token: alreadyValid, ts: Date.now(), baseUrl });
       } catch {}
       return alreadyValid;
     }
@@ -212,7 +213,7 @@ export const unlockNetMirrorMobileSession = async (
         const token = extractToken(readSetCookies(vRes));
         if (token) {
           if (kvStore) {
-            await kvStore.set(`t_hash_t_${ottCookie}`, { token, ts: Date.now() } as CachedToken);
+            await kvStore.set(`t_hash_t_${ottCookie}`, { token, ts: Date.now(), baseUrl });
           }
           return token;
         }
@@ -231,7 +232,7 @@ export const unlockNetMirrorMobileSession = async (
             .catch(() => null);
           const reloadToken = reloadRes ? extractToken(readSetCookies(reloadRes)) : undefined;
           if (reloadToken && kvStore) {
-            await kvStore.set(`t_hash_t_${ottCookie}`, { token: reloadToken, ts: Date.now() } as CachedToken);
+            await kvStore.set(`t_hash_t_${ottCookie}`, { token: reloadToken, ts: Date.now(), baseUrl });
           }
           return reloadToken;
         }
@@ -275,7 +276,7 @@ export const getNetMirrorCookie = async (
     const cached = await kvStore?.get<CachedToken>(`t_hash_t_${ottCookie}`);
     if (manual) {
       token = manual;
-    } else if (cached && Date.now() - cached.ts < TOKEN_TTL) {
+    } else if (cached?.baseUrl === baseUrl && Date.now() - cached.ts < TOKEN_TTL) {
       token = usableSessionToken(cached.token);
     }
   } catch {}

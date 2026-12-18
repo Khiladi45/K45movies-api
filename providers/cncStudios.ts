@@ -9,6 +9,7 @@ import {
   Stream,
 } from "./types";
 import {
+  DEFAULT_NET_MIRROR_BASE_URL,
   NetMirrorOtt,
   StudioOptions,
   getCachedHomeTrays,
@@ -234,8 +235,8 @@ export const makeSettingsSchema = (key: StudioKey) =>
         key: "baseUrlOverride",
         type: "text",
         label: "Custom Domain / Mirror URL",
-        description: "Leave empty to use https://net52.cc with automatic failover",
-        placeholder: "https://net52.cc",
+        description: `Leave empty to use ${DEFAULT_NET_MIRROR_BASE_URL}`,
+        placeholder: DEFAULT_NET_MIRROR_BASE_URL,
         defaultValue: "",
       },
       {

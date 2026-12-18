@@ -56,13 +56,13 @@ var __async = (__this, __arguments, generator) => {
   });
 };
 
-// D:/My projects/Mobile App/K45movies-api/providers/netMirrorCommon.ts
-var MOBILE_UA, FALLBACK_BASES, TIMEOUT, TOKEN_TTL, TRAY_TTL, getNetMirrorBaseUrl, getNetMirrorMobileHeaders, prefixToOtt, resolveUrl, usableSessionToken, unlockLocks, readSetCookies, extractToken, unlockNetMirrorMobileSession, unlockSharedSession, getNetMirrorCookie, invalidateNetMirrorSession, getPosterUrl, getEpisodePosterUrl, engineCookies, pathFor, netMirrorSearch, homeTrayCache, titleCache, homeScopeKey, studioSpotlights, parseHtmlTrays, getCachedHomeTrays, netMirrorGetPosts, netMirrorGetMeta, netMirrorGetEpisodes, qualityFromResolution, qualityFromUrl, subtitlesFromTracks, looksAbusive, fetchPlaylist, fetchMaster, netMirrorGetStream;
+// providers/netMirrorCommon.ts
+var MOBILE_UA, DEFAULT_NET_MIRROR_BASE_URL, TIMEOUT, TOKEN_TTL, TRAY_TTL, getNetMirrorBaseUrl, getNetMirrorMobileHeaders, prefixToOtt, resolveUrl, usableSessionToken, unlockLocks, readSetCookies, extractToken, unlockNetMirrorMobileSession, unlockSharedSession, getNetMirrorCookie, invalidateNetMirrorSession, getPosterUrl, getEpisodePosterUrl, engineCookies, pathFor, netMirrorSearch, homeTrayCache, titleCache, homeScopeKey, studioSpotlights, parseHtmlTrays, getCachedHomeTrays, netMirrorGetPosts, netMirrorGetMeta, netMirrorGetEpisodes, qualityFromResolution, qualityFromUrl, subtitlesFromTracks, looksAbusive, fetchPlaylist, fetchMaster, netMirrorGetStream;
 var init_netMirrorCommon = __esm({
-  "D:/My projects/Mobile App/K45movies-api/providers/netMirrorCommon.ts"() {
+  "providers/netMirrorCommon.ts"() {
     "use strict";
     MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0";
-    FALLBACK_BASES = ["https://net52.cc", "https://net22.cc"];
+    DEFAULT_NET_MIRROR_BASE_URL = "https://net89.cc";
     TIMEOUT = 8e3;
     TOKEN_TTL = 12 * 60 * 60 * 1e3;
     TRAY_TTL = 15 * 60 * 1e3;
@@ -70,12 +70,13 @@ var init_netMirrorCommon = __esm({
       var _a;
       try {
         const override = yield (_a = providerContext == null ? void 0 : providerContext.kvStore) == null ? void 0 : _a.get("baseUrlOverride");
-        if (override && override.trim().startsWith("http")) {
-          return override.trim().replace(/\/+$/, "");
+        const baseUrl = override == null ? void 0 : override.trim().replace(/\/+$/, "");
+        if (baseUrl && /^https?:\/\//i.test(baseUrl) && !/^https?:\/\/net52\.cc$/i.test(baseUrl)) {
+          return baseUrl;
         }
       } catch (e) {
       }
-      return FALLBACK_BASES[0];
+      return DEFAULT_NET_MIRROR_BASE_URL;
     });
     getNetMirrorMobileHeaders = (baseUrl, cookieStr) => {
       const headers = {
@@ -151,7 +152,7 @@ var init_netMirrorCommon = __esm({
         const alreadyValid = extractToken(cookiesArr);
         if (alreadyValid) {
           try {
-            yield kvStore == null ? void 0 : kvStore.set(`t_hash_t_${ottCookie}`, { token: alreadyValid, ts: Date.now() });
+            yield kvStore == null ? void 0 : kvStore.set(`t_hash_t_${ottCookie}`, { token: alreadyValid, ts: Date.now(), baseUrl });
           } catch (e) {
           }
           return alreadyValid;
@@ -203,7 +204,7 @@ var init_netMirrorCommon = __esm({
             const token = extractToken(readSetCookies(vRes));
             if (token) {
               if (kvStore) {
-                yield kvStore.set(`t_hash_t_${ottCookie}`, { token, ts: Date.now() });
+                yield kvStore.set(`t_hash_t_${ottCookie}`, { token, ts: Date.now(), baseUrl });
               }
               return token;
             }
@@ -219,7 +220,7 @@ var init_netMirrorCommon = __esm({
               }).catch(() => null);
               const reloadToken = reloadRes ? extractToken(readSetCookies(reloadRes)) : void 0;
               if (reloadToken && kvStore) {
-                yield kvStore.set(`t_hash_t_${ottCookie}`, { token: reloadToken, ts: Date.now() });
+                yield kvStore.set(`t_hash_t_${ottCookie}`, { token: reloadToken, ts: Date.now(), baseUrl });
               }
               return reloadToken;
             }
@@ -252,7 +253,7 @@ var init_netMirrorCommon = __esm({
         const cached = yield kvStore == null ? void 0 : kvStore.get(`t_hash_t_${ottCookie}`);
         if (manual) {
           token = manual;
-        } else if (cached && Date.now() - cached.ts < TOKEN_TTL) {
+        } else if ((cached == null ? void 0 : cached.baseUrl) === baseUrl && Date.now() - cached.ts < TOKEN_TTL) {
           token = usableSessionToken(cached.token);
         }
       } catch (e) {
@@ -438,7 +439,9 @@ var init_netMirrorCommon = __esm({
           );
           return scopedItems.length ? [{ title, items: scopedItems }] : [];
         });
-        if (!trays.length) throw new Error("The catalog response did not match this provider. Try again.");
+        if (!trays.length) {
+          throw new Error("The catalog response did not match this provider. Try again.");
+        }
         homeTrayCache.set(cacheKey, { trays, timestamp: Date.now() });
         return trays;
       } catch (err) {
@@ -836,10 +839,10 @@ var init_netMirrorCommon = __esm({
   }
 });
 
-// D:/My projects/Mobile App/K45movies-api/providers/cncStudios.ts
+// providers/cncStudios.ts
 var STUDIOS, studioOf, studioOptions, clearSessionsIfRequested, makeCatalog, makeGetPosts, makeGetSearchPosts, makeGetMeta, makeGetEpisodes, makeGetStream;
 var init_cncStudios = __esm({
-  "D:/My projects/Mobile App/K45movies-api/providers/cncStudios.ts"() {
+  "providers/cncStudios.ts"() {
     "use strict";
     init_netMirrorCommon();
     STUDIOS = {
@@ -981,7 +984,7 @@ var init_cncStudios = __esm({
   }
 });
 
-// D:/My projects/Mobile App/K45movies-api/providers/netflix/catalog.ts
+// providers/netflix/catalog.ts
 var catalog_exports = {};
 __export(catalog_exports, {
   catalog: () => catalog,
@@ -989,7 +992,7 @@ __export(catalog_exports, {
 });
 var catalog, genres;
 var init_catalog = __esm({
-  "D:/My projects/Mobile App/K45movies-api/providers/netflix/catalog.ts"() {
+  "providers/netflix/catalog.ts"() {
     "use strict";
     init_cncStudios();
     catalog = makeCatalog("netflix");
@@ -997,7 +1000,7 @@ var init_catalog = __esm({
   }
 });
 
-// D:/My projects/Mobile App/K45movies-api/providers/netflix/posts.ts
+// providers/netflix/posts.ts
 var posts_exports = {};
 __export(posts_exports, {
   getPosts: () => getPosts,
@@ -1005,7 +1008,7 @@ __export(posts_exports, {
 });
 var getPosts, getSearchPosts;
 var init_posts = __esm({
-  "D:/My projects/Mobile App/K45movies-api/providers/netflix/posts.ts"() {
+  "providers/netflix/posts.ts"() {
     "use strict";
     init_cncStudios();
     getPosts = makeGetPosts("netflix");
@@ -1013,42 +1016,42 @@ var init_posts = __esm({
   }
 });
 
-// D:/My projects/Mobile App/K45movies-api/providers/netflix/meta.ts
+// providers/netflix/meta.ts
 var meta_exports = {};
 __export(meta_exports, {
   getMeta: () => getMeta
 });
 var getMeta;
 var init_meta = __esm({
-  "D:/My projects/Mobile App/K45movies-api/providers/netflix/meta.ts"() {
+  "providers/netflix/meta.ts"() {
     "use strict";
     init_cncStudios();
     getMeta = makeGetMeta("netflix");
   }
 });
 
-// D:/My projects/Mobile App/K45movies-api/providers/netflix/stream.ts
+// providers/netflix/stream.ts
 var stream_exports = {};
 __export(stream_exports, {
   getStream: () => getStream
 });
 var getStream;
 var init_stream = __esm({
-  "D:/My projects/Mobile App/K45movies-api/providers/netflix/stream.ts"() {
+  "providers/netflix/stream.ts"() {
     "use strict";
     init_cncStudios();
     getStream = makeGetStream("netflix");
   }
 });
 
-// D:/My projects/Mobile App/K45movies-api/providers/netflix/episodes.ts
+// providers/netflix/episodes.ts
 var episodes_exports = {};
 __export(episodes_exports, {
   getEpisodes: () => getEpisodes
 });
 var getEpisodes;
 var init_episodes = __esm({
-  "D:/My projects/Mobile App/K45movies-api/providers/netflix/episodes.ts"() {
+  "providers/netflix/episodes.ts"() {
     "use strict";
     init_cncStudios();
     getEpisodes = makeGetEpisodes("netflix");

@@ -103,8 +103,18 @@ const makeContext = (requests) => {
       control.homeScope = undefined;
     }
 
+    if (id === "netflix") {
+      kv.set("baseUrlOverride", "https://net52.cc/");
+      kv.set(`t_hash_t_${expected.ott}`, { token: "old-host-token", ts: Date.now() });
+    }
+    const beforeCatalog = requests.length;
     const catalog = await bundle.catalog({ providerContext: context });
-    assert.ok(kv.has(`t_hash_t_${expected.ott}`));
+    const catalogRequests = requests.slice(beforeCatalog);
+    assert.ok(catalogRequests.length > 0);
+    assert.ok(catalogRequests.every(({ url, cookie }) =>
+      new URL(url).origin === "https://net89.cc" && !cookie.includes("old-host-token")
+    ));
+    assert.strictEqual(kv.get(`t_hash_t_${expected.ott}`).baseUrl, "https://net89.cc");
     assert.deepStrictEqual(
       catalog.map((c) => c.title),
       expected.prefix === "hs" ? expected.trays : [...expected.trays, "Top 10"],
