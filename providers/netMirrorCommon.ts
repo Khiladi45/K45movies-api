@@ -34,8 +34,14 @@ export interface StudioOptions {
   studioCookie?: string;
 }
 
+// Mirrors what the current NetMirror app (package app.netmirror.netmirrornew)
+// sends; the backend stopped trusting the old com.netmirror.app identity.
 const MOBILE_UA =
-  "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0";
+  "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.7827.91 Safari/537.36 /OS.Gatu v3.0";
+const UNLOCK_UA =
+  "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0";
+const APP_PACKAGE = "app.netmirror.netmirrornew";
+const SEC_CH_UA = '"Android WebView";v="149", "Chromium";v="149", "Not)A;Brand";v="24"';
 
 export const DEFAULT_NET_MIRROR_BASE_URL = "https://net89.cc";
 
@@ -60,12 +66,48 @@ export const getNetMirrorMobileHeaders = (baseUrl: string, cookieStr?: string) =
   const headers: Record<string, string> = {
     "User-Agent": MOBILE_UA,
     Referer: `${baseUrl}/mobile/home?app=1`,
-    Origin: baseUrl,
-    Accept: "application/json, text/plain, */*",
-    "X-Requested-With": "com.netmirror.app",
+    Accept: "*/*",
+    "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+    "X-Requested-With": APP_PACKAGE,
+    "sec-ch-ua": SEC_CH_UA,
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Android"',
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
   };
   if (cookieStr) headers["Cookie"] = cookieStr;
   return headers;
+};
+
+/**
+ * Headers for HLS (.m3u8 / segment) requests. The CNCVerse player interceptor
+ * replaces the whole Cookie header with just `hd=on` on playlist requests; the
+ * session is already carried in the `in=` query parameter of every HLS URL.
+ */
+export const getNetMirrorHlsHeaders = (baseUrl: string): Record<string, string> => ({
+  "User-Agent": MOBILE_UA,
+  Referer: `${baseUrl}/`,
+  Cookie: "hd=on",
+});
+
+/**
+ * Builds the ad-click URL the same way the page does:
+ *   var Vsite2 = "userver"; var Qury = "ffr455"; Msite = "https://"+Vsite2+".<host>/"
+ * Falls back to today's values when the page markup changes.
+ */
+const adClickUrl = (html: string, hostDomain: string, addhash: string): string => {
+  const jsVar = (name: string) =>
+    html.match(new RegExp(`var\\s+${name}\\s*=\\s*["']([^"']+)["']`))?.[1];
+  const sub = jsVar("Vsite2") || "userver";
+  const query = jsVar("Qury") || "ffr455";
+  let site = `https://${sub}.${hostDomain}/`;
+  const msite = html.match(/var\s+Msite\s*=\s*([^;]+);/)?.[1];
+  if (msite) {
+    const literal = msite.replace(/\s*\+?\s*Vsite2\s*\+?\s*/, sub).replace(/["']/g, "").trim();
+    if (/^https?:\/\//.test(literal)) site = literal.replace(/\/*$/, "/");
+  }
+  return `${site}?${query}=${encodeURIComponent(addhash)}&a=y&t=${Math.random()}`;
 };
 
 const prefixToOtt = (prefix: NetMirrorOtt | string): string =>
@@ -137,8 +179,8 @@ export const unlockNetMirrorMobileSession = async (
     const homeRes = await axios.get(`${baseUrl}/mobile/home?app=1`, {
       withCredentials: false,
       headers: {
-        "User-Agent": MOBILE_UA,
-        "X-Requested-With": "com.netmirror.app",
+        "User-Agent": UNLOCK_UA,
+        "X-Requested-With": APP_PACKAGE,
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         Cookie: scopeCookie,
       },
@@ -165,9 +207,10 @@ export const unlockNetMirrorMobileSession = async (
 
     const hostDomain = baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
     await axios
-      .get(`https://userver.${hostDomain}/?hee5=${encodeURIComponent(addhash)}&a=y&t=${Math.random()}`, {
+      .get(adClickUrl(html, hostDomain, addhash), {
         headers: {
-          "User-Agent": MOBILE_UA,
+          "User-Agent": UNLOCK_UA,
+          "X-Requested-With": APP_PACKAGE,
           Referer: `${baseUrl}/mobile/home?app=1`,
           Cookie: [initialCookie, scopeCookie].filter(Boolean).join("; "),
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -197,7 +240,7 @@ export const unlockNetMirrorMobileSession = async (
           `verify=${encodeURIComponent(addhash)}`,
           {
             headers: {
-              "User-Agent": MOBILE_UA,
+              "User-Agent": UNLOCK_UA,
               "X-Requested-With": "XMLHttpRequest",
               "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
               Referer: `${baseUrl}/mobile/home`,
@@ -222,8 +265,8 @@ export const unlockNetMirrorMobileSession = async (
           const reloadRes = await axios
             .get(`${baseUrl}/mobile/home?app=1`, {
               headers: {
-                "User-Agent": MOBILE_UA,
-                "X-Requested-With": "com.netmirror.app",
+                "User-Agent": UNLOCK_UA,
+                "X-Requested-With": APP_PACKAGE,
                 Cookie: pollCookie,
               },
               timeout: TIMEOUT,
@@ -970,12 +1013,7 @@ export const netMirrorGetStream = async ({
     if (!playlist) return [];
 
     const subtitles = subtitlesFromTracks(playlist.tracks);
-    const headers = {
-      "User-Agent": MOBILE_UA,
-      Referer: `${baseUrl}/`,
-      Origin: baseUrl,
-      Cookie: cookies,
-    };
+    const headers = getNetMirrorHlsHeaders(baseUrl);
 
     const streams: Stream[] = [];
     const seen = new Set<string>();
@@ -1011,6 +1049,9 @@ export const netMirrorGetStream = async ({
         const next = lines[i + 1]?.trim();
         if (!next || next.startsWith("#")) continue;
         const variantUrl = resolveUrl(next, sourceUrl);
+        // The server blanks the CDN host (https:///files/...) for untrusted
+        // sessions; such a variant can never load, so leave only the master.
+        if (/^https?:\/\/\//i.test(variantUrl)) continue;
         push(
           variantUrl,
           qualityFromResolution(lines[i]) || qualityFromUrl(variantUrl),

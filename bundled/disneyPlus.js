@@ -57,11 +57,14 @@ var __async = (__this, __arguments, generator) => {
 };
 
 // providers/netMirrorCommon.ts
-var MOBILE_UA, DEFAULT_NET_MIRROR_BASE_URL, TIMEOUT, TOKEN_TTL, TRAY_TTL, getNetMirrorBaseUrl, getNetMirrorMobileHeaders, prefixToOtt, resolveUrl, usableSessionToken, unlockLocks, readSetCookies, extractToken, unlockNetMirrorMobileSession, unlockSharedSession, getNetMirrorCookie, invalidateNetMirrorSession, getPosterUrl, getEpisodePosterUrl, engineCookies, pathFor, netMirrorSearch, homeTrayCache, titleCache, homeScopeKey, studioSpotlights, parseHtmlTrays, getCachedHomeTrays, netMirrorGetPosts, netMirrorGetMeta, netMirrorGetEpisodes, qualityFromResolution, qualityFromUrl, subtitlesFromTracks, looksAbusive, fetchPlaylist, fetchMaster, netMirrorGetStream;
+var MOBILE_UA, UNLOCK_UA, APP_PACKAGE, SEC_CH_UA, DEFAULT_NET_MIRROR_BASE_URL, TIMEOUT, TOKEN_TTL, TRAY_TTL, getNetMirrorBaseUrl, getNetMirrorMobileHeaders, getNetMirrorHlsHeaders, adClickUrl, prefixToOtt, resolveUrl, usableSessionToken, unlockLocks, readSetCookies, extractToken, unlockNetMirrorMobileSession, unlockSharedSession, getNetMirrorCookie, invalidateNetMirrorSession, getPosterUrl, getEpisodePosterUrl, engineCookies, pathFor, netMirrorSearch, homeTrayCache, titleCache, homeScopeKey, studioSpotlights, parseHtmlTrays, getCachedHomeTrays, netMirrorGetPosts, netMirrorGetMeta, netMirrorGetEpisodes, qualityFromResolution, qualityFromUrl, subtitlesFromTracks, looksAbusive, fetchPlaylist, fetchMaster, netMirrorGetStream;
 var init_netMirrorCommon = __esm({
   "providers/netMirrorCommon.ts"() {
     "use strict";
-    MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Safari/537.36 /OS.Gatu v3.0";
+    MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.7827.91 Safari/537.36 /OS.Gatu v3.0";
+    UNLOCK_UA = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0";
+    APP_PACKAGE = "app.netmirror.netmirrornew";
+    SEC_CH_UA = '"Android WebView";v="149", "Chromium";v="149", "Not)A;Brand";v="24"';
     DEFAULT_NET_MIRROR_BASE_URL = "https://net89.cc";
     TIMEOUT = 8e3;
     TOKEN_TTL = 12 * 60 * 60 * 1e3;
@@ -82,12 +85,39 @@ var init_netMirrorCommon = __esm({
       const headers = {
         "User-Agent": MOBILE_UA,
         Referer: `${baseUrl}/mobile/home?app=1`,
-        Origin: baseUrl,
-        Accept: "application/json, text/plain, */*",
-        "X-Requested-With": "com.netmirror.app"
+        Accept: "*/*",
+        "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+        "X-Requested-With": APP_PACKAGE,
+        "sec-ch-ua": SEC_CH_UA,
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-platform": '"Android"',
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin"
       };
       if (cookieStr) headers["Cookie"] = cookieStr;
       return headers;
+    };
+    getNetMirrorHlsHeaders = (baseUrl) => ({
+      "User-Agent": MOBILE_UA,
+      Referer: `${baseUrl}/`,
+      Cookie: "hd=on"
+    });
+    adClickUrl = (html, hostDomain, addhash) => {
+      var _a;
+      const jsVar = (name) => {
+        var _a2;
+        return (_a2 = html.match(new RegExp(`var\\s+${name}\\s*=\\s*["']([^"']+)["']`))) == null ? void 0 : _a2[1];
+      };
+      const sub = jsVar("Vsite2") || "userver";
+      const query = jsVar("Qury") || "ffr455";
+      let site = `https://${sub}.${hostDomain}/`;
+      const msite = (_a = html.match(/var\s+Msite\s*=\s*([^;]+);/)) == null ? void 0 : _a[1];
+      if (msite) {
+        const literal = msite.replace(/\s*\+?\s*Vsite2\s*\+?\s*/, sub).replace(/["']/g, "").trim();
+        if (/^https?:\/\//.test(literal)) site = literal.replace(/\/*$/, "/");
+      }
+      return `${site}?${query}=${encodeURIComponent(addhash)}&a=y&t=${Math.random()}`;
     };
     prefixToOtt = (prefix) => prefix === "pv" ? "pv" : prefix === "hs" ? "hs" : "nf";
     resolveUrl = (value, base) => {
@@ -140,8 +170,8 @@ var init_netMirrorCommon = __esm({
         const homeRes = yield axios.get(`${baseUrl}/mobile/home?app=1`, {
           withCredentials: false,
           headers: {
-            "User-Agent": MOBILE_UA,
-            "X-Requested-With": "com.netmirror.app",
+            "User-Agent": UNLOCK_UA,
+            "X-Requested-With": APP_PACKAGE,
             Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             Cookie: scopeCookie
           },
@@ -161,9 +191,10 @@ var init_netMirrorCommon = __esm({
         const addhash = (_a = html.match(/data-addhash=["']([^"']+)["']/)) == null ? void 0 : _a[1];
         if (!addhash) return void 0;
         const hostDomain = baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-        yield axios.get(`https://userver.${hostDomain}/?hee5=${encodeURIComponent(addhash)}&a=y&t=${Math.random()}`, {
+        yield axios.get(adClickUrl(html, hostDomain, addhash), {
           headers: {
-            "User-Agent": MOBILE_UA,
+            "User-Agent": UNLOCK_UA,
+            "X-Requested-With": APP_PACKAGE,
             Referer: `${baseUrl}/mobile/home?app=1`,
             Cookie: [initialCookie, scopeCookie].filter(Boolean).join("; "),
             Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -189,7 +220,7 @@ var init_netMirrorCommon = __esm({
               `verify=${encodeURIComponent(addhash)}`,
               {
                 headers: {
-                  "User-Agent": MOBILE_UA,
+                  "User-Agent": UNLOCK_UA,
                   "X-Requested-With": "XMLHttpRequest",
                   "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
                   Referer: `${baseUrl}/mobile/home`,
@@ -211,8 +242,8 @@ var init_netMirrorCommon = __esm({
             if (((_b = vRes.data) == null ? void 0 : _b.statusup) === "All Done") {
               const reloadRes = yield axios.get(`${baseUrl}/mobile/home?app=1`, {
                 headers: {
-                  "User-Agent": MOBILE_UA,
-                  "X-Requested-With": "com.netmirror.app",
+                  "User-Agent": UNLOCK_UA,
+                  "X-Requested-With": APP_PACKAGE,
                   Cookie: pollCookie
                 },
                 timeout: TIMEOUT,
@@ -773,12 +804,7 @@ var init_netMirrorCommon = __esm({
         const playlist = yield fetchPlaylist(axios, baseUrl, prefix, id, title, cookies, signal);
         if (!playlist) return [];
         const subtitles = subtitlesFromTracks(playlist.tracks);
-        const headers = {
-          "User-Agent": MOBILE_UA,
-          Referer: `${baseUrl}/`,
-          Origin: baseUrl,
-          Cookie: cookies
-        };
+        const headers = getNetMirrorHlsHeaders(baseUrl);
         const streams = [];
         const seen = /* @__PURE__ */ new Set();
         const push = (link, quality, server) => {
@@ -808,6 +834,7 @@ var init_netMirrorCommon = __esm({
             const next = (_b = lines[i + 1]) == null ? void 0 : _b.trim();
             if (!next || next.startsWith("#")) continue;
             const variantUrl = resolveUrl(next, sourceUrl);
+            if (/^https?:\/\/\//i.test(variantUrl)) continue;
             push(
               variantUrl,
               qualityFromResolution(lines[i]) || qualityFromUrl(variantUrl),
