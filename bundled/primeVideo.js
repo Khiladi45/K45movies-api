@@ -57,7 +57,7 @@ var __async = (__this, __arguments, generator) => {
 };
 
 // providers/netMirrorCommon.ts
-var MOBILE_UA, UNLOCK_UA, APP_PACKAGE, SEC_CH_UA, DEFAULT_NET_MIRROR_BASE_URL, TIMEOUT, TOKEN_TTL, TRAY_TTL, getNetMirrorBaseUrl, getNetMirrorMobileHeaders, getNetMirrorHlsHeaders, adClickUrl, prefixToOtt, resolveUrl, usableSessionToken, unlockLocks, readSetCookies, extractToken, unlockNetMirrorMobileSession, unlockSharedSession, getNetMirrorCookie, invalidateNetMirrorSession, getPosterUrl, getEpisodePosterUrl, engineCookies, pathFor, netMirrorSearch, homeTrayCache, titleCache, homeScopeKey, studioSpotlights, parseHtmlTrays, getCachedHomeTrays, netMirrorGetPosts, netMirrorGetMeta, netMirrorGetEpisodes, qualityFromResolution, qualityFromUrl, subtitlesFromTracks, looksAbusive, fetchPlaylist, fetchMaster, netMirrorGetStream;
+var MOBILE_UA, UNLOCK_UA, APP_PACKAGE, SEC_CH_UA, DEFAULT_NET_MIRROR_BASE_URL, TIMEOUT, TOKEN_TTL, TOKEN_REFRESH_AFTER, TRAY_TTL, getNetMirrorBaseUrl, getNetMirrorMobileHeaders, getNetMirrorHlsHeaders, adClickUrl, prefixToOtt, resolveUrl, usableSessionToken, unlockLocks, readSetCookies, extractToken, SESSION_KEY, POLL_MS, unlockNetMirrorMobileSession, unlockSharedSession, getNetMirrorCookie, ensureNetMirrorSession, invalidateNetMirrorSession, getPosterUrl, getEpisodePosterUrl, engineCookies, pathFor, netMirrorSearch, homeTrayCache, titleCache, SAVED_TITLES_KEY, SAVED_TITLES_MAX, savedTitles, savedTitlesLoad, savedTitleKey, loadSavedTitles, persistSavedTitles, homeScopeKey, studioSpotlights, parseHtmlTrays, SAVED_HOME_PREFIX, SAVED_HOME_MAX_AGE, homeRefreshes, refreshHomeTrays, getCachedHomeTrays, fetchHomeTrays, netMirrorGetPosts, netMirrorGetMeta, netMirrorGetEpisodes, subtitlesFromTracks, looksAbusive, fetchPlaylist, netMirrorGetStream;
 var init_netMirrorCommon = __esm({
   "providers/netMirrorCommon.ts"() {
     "use strict";
@@ -68,6 +68,7 @@ var init_netMirrorCommon = __esm({
     DEFAULT_NET_MIRROR_BASE_URL = "https://net89.cc";
     TIMEOUT = 8e3;
     TOKEN_TTL = 12 * 60 * 60 * 1e3;
+    TOKEN_REFRESH_AFTER = 10 * 60 * 60 * 1e3;
     TRAY_TTL = 15 * 60 * 1e3;
     getNetMirrorBaseUrl = (providerContext) => __async(null, null, function* () {
       var _a;
@@ -162,6 +163,8 @@ var init_netMirrorCommon = __esm({
       }
       return void 0;
     };
+    SESSION_KEY = "t_hash_t_shared";
+    POLL_MS = 1200;
     unlockNetMirrorMobileSession = (providerContext, baseUrl, ottCookie = "nf") => __async(null, null, function* () {
       var _a, _b;
       const { axios, kvStore } = providerContext;
@@ -182,7 +185,7 @@ var init_netMirrorCommon = __esm({
         const alreadyValid = extractToken(cookiesArr);
         if (alreadyValid) {
           try {
-            yield kvStore == null ? void 0 : kvStore.set(`t_hash_t_${ottCookie}`, { token: alreadyValid, ts: Date.now(), baseUrl });
+            yield kvStore == null ? void 0 : kvStore.set(SESSION_KEY, { token: alreadyValid, ts: Date.now(), baseUrl });
           } catch (e) {
           }
           return alreadyValid;
@@ -213,7 +216,7 @@ var init_netMirrorCommon = __esm({
         ].filter(Boolean).join("; ");
         const start = Date.now();
         while (Date.now() - start < 48e3) {
-          yield new Promise((r) => setTimeout(r, 2500));
+          yield new Promise((r) => setTimeout(r, POLL_MS));
           try {
             const vRes = yield axios.post(
               `${baseUrl}/mobile/verify2.php`,
@@ -235,7 +238,7 @@ var init_netMirrorCommon = __esm({
             const token = extractToken(readSetCookies(vRes));
             if (token) {
               if (kvStore) {
-                yield kvStore.set(`t_hash_t_${ottCookie}`, { token, ts: Date.now(), baseUrl });
+                yield kvStore.set(SESSION_KEY, { token, ts: Date.now(), baseUrl });
               }
               return token;
             }
@@ -251,7 +254,7 @@ var init_netMirrorCommon = __esm({
               }).catch(() => null);
               const reloadToken = reloadRes ? extractToken(readSetCookies(reloadRes)) : void 0;
               if (reloadToken && kvStore) {
-                yield kvStore.set(`t_hash_t_${ottCookie}`, { token: reloadToken, ts: Date.now(), baseUrl });
+                yield kvStore.set(SESSION_KEY, { token: reloadToken, ts: Date.now(), baseUrl });
               }
               return reloadToken;
             }
@@ -263,11 +266,11 @@ var init_netMirrorCommon = __esm({
       }
       return void 0;
     });
-    unlockSharedSession = (providerContext, baseUrl, ottCookie) => {
-      const key = `${baseUrl}:${ottCookie}`;
+    unlockSharedSession = (providerContext, baseUrl) => {
+      const key = baseUrl;
       let promise = unlockLocks.get(key);
       if (!promise) {
-        promise = unlockNetMirrorMobileSession(providerContext, baseUrl, ottCookie).finally(() => {
+        promise = unlockNetMirrorMobileSession(providerContext, baseUrl, "nf").finally(() => {
           unlockLocks.delete(key);
         });
         unlockLocks.set(key, promise);
@@ -281,16 +284,20 @@ var init_netMirrorCommon = __esm({
       let token;
       try {
         const manual = usableSessionToken(yield kvStore == null ? void 0 : kvStore.get("t_hash_t"));
-        const cached = yield kvStore == null ? void 0 : kvStore.get(`t_hash_t_${ottCookie}`);
+        const cached = yield kvStore == null ? void 0 : kvStore.get(SESSION_KEY);
         if (manual) {
           token = manual;
         } else if ((cached == null ? void 0 : cached.baseUrl) === baseUrl && Date.now() - cached.ts < TOKEN_TTL) {
           token = usableSessionToken(cached.token);
+          if (token && unlockIfMissing && Date.now() - cached.ts > TOKEN_REFRESH_AFTER) {
+            unlockSharedSession(providerContext, baseUrl).catch(() => {
+            });
+          }
         }
       } catch (e) {
       }
       if (!token && unlockIfMissing) {
-        token = yield unlockSharedSession(providerContext, baseUrl, ottCookie);
+        token = yield unlockSharedSession(providerContext, baseUrl);
       }
       const parts = [
         token ? `t_hash_t=${token}` : "",
@@ -300,9 +307,22 @@ var init_netMirrorCommon = __esm({
       ].filter(Boolean);
       return parts.join("; ");
     });
+    ensureNetMirrorSession = (providerContext) => __async(null, null, function* () {
+      const { kvStore } = providerContext;
+      const baseUrl = yield getNetMirrorBaseUrl(providerContext);
+      try {
+        if (usableSessionToken(yield kvStore == null ? void 0 : kvStore.get("t_hash_t"))) return true;
+        const cached = yield kvStore == null ? void 0 : kvStore.get(SESSION_KEY);
+        if ((cached == null ? void 0 : cached.baseUrl) === baseUrl && usableSessionToken(cached.token) && Date.now() - cached.ts < TOKEN_REFRESH_AFTER) {
+          return true;
+        }
+      } catch (e) {
+      }
+      return Boolean(yield unlockSharedSession(providerContext, baseUrl));
+    });
     invalidateNetMirrorSession = (providerContext, ottCookie) => __async(null, null, function* () {
       try {
-        yield providerContext.kvStore.delete(`t_hash_t_${ottCookie}`);
+        yield providerContext.kvStore.delete(SESSION_KEY);
       } catch (e) {
       }
     });
@@ -362,6 +382,41 @@ var init_netMirrorCommon = __esm({
     });
     homeTrayCache = /* @__PURE__ */ new Map();
     titleCache = /* @__PURE__ */ new Map();
+    SAVED_TITLES_KEY = "nm_titles_v1";
+    SAVED_TITLES_MAX = 4e3;
+    savedTitles = null;
+    savedTitlesLoad = null;
+    savedTitleKey = (prefix, id) => `${prefix || "nf"}:${id}`;
+    loadSavedTitles = (providerContext) => {
+      if (savedTitles) return Promise.resolve(savedTitles);
+      if (!savedTitlesLoad) {
+        savedTitlesLoad = (() => __async(null, null, function* () {
+          var _a;
+          let entries = [];
+          try {
+            const raw = yield (_a = providerContext.kvStore) == null ? void 0 : _a.get(SAVED_TITLES_KEY);
+            if (raw && typeof raw === "object") entries = Object.entries(raw);
+          } catch (e) {
+          }
+          savedTitles = new Map(entries);
+          return savedTitles;
+        }))();
+      }
+      return savedTitlesLoad;
+    };
+    persistSavedTitles = (providerContext) => __async(null, null, function* () {
+      var _a;
+      if (!savedTitles) return;
+      while (savedTitles.size > SAVED_TITLES_MAX) {
+        const oldest = savedTitles.keys().next().value;
+        if (oldest === void 0) break;
+        savedTitles.delete(oldest);
+      }
+      try {
+        yield (_a = providerContext.kvStore) == null ? void 0 : _a.set(SAVED_TITLES_KEY, Object.fromEntries(savedTitles));
+      } catch (e) {
+      }
+    });
     homeScopeKey = (baseUrl, prefix, studio) => `${baseUrl}:${(studio == null ? void 0 : studio.ottCookie) || prefixToOtt(prefix)}:${(studio == null ? void 0 : studio.studioCookie) || ""}`;
     studioSpotlights = {
       disney: "pv",
@@ -423,13 +478,56 @@ var init_netMirrorCommon = __esm({
       }
       return trays;
     };
+    SAVED_HOME_PREFIX = "nm_home_v1:";
+    SAVED_HOME_MAX_AGE = 7 * 24 * 60 * 60 * 1e3;
+    homeRefreshes = /* @__PURE__ */ new Map();
+    refreshHomeTrays = (providerContext, prefix, studio, baseUrl, cacheKey, signal) => {
+      let promise = homeRefreshes.get(cacheKey);
+      if (!promise) {
+        promise = fetchHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, signal).then((trays) => __async(null, null, function* () {
+          var _a;
+          try {
+            yield (_a = providerContext.kvStore) == null ? void 0 : _a.set(SAVED_HOME_PREFIX + cacheKey, {
+              trays,
+              timestamp: Date.now()
+            });
+          } catch (e) {
+          }
+          return trays;
+        })).finally(() => homeRefreshes.delete(cacheKey));
+        homeRefreshes.set(cacheKey, promise);
+      }
+      return promise;
+    };
     getCachedHomeTrays = (providerContext, prefix, studio, signal) => __async(null, null, function* () {
       var _a;
-      const ottCookie = (studio == null ? void 0 : studio.ottCookie) || prefixToOtt(prefix);
       const baseUrl = yield getNetMirrorBaseUrl(providerContext);
       const cacheKey = homeScopeKey(baseUrl, prefix, studio);
-      const cached = homeTrayCache.get(cacheKey);
-      if (cached && Date.now() - cached.timestamp < TRAY_TTL) return cached.trays;
+      let cached = homeTrayCache.get(cacheKey);
+      if (!cached) {
+        try {
+          const saved = yield (_a = providerContext.kvStore) == null ? void 0 : _a.get(
+            SAVED_HOME_PREFIX + cacheKey
+          );
+          if (saved && Array.isArray(saved.trays) && saved.trays.length && Date.now() - saved.timestamp < SAVED_HOME_MAX_AGE) {
+            cached = saved;
+            homeTrayCache.set(cacheKey, saved);
+          }
+        } catch (e) {
+        }
+      }
+      if (cached) {
+        if (Date.now() - cached.timestamp >= TRAY_TTL) {
+          refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey).catch(() => {
+          });
+        }
+        return cached.trays;
+      }
+      return refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, signal);
+    });
+    fetchHomeTrays = (providerContext, prefix, studio, baseUrl, cacheKey, signal) => __async(null, null, function* () {
+      var _a;
+      const ottCookie = (studio == null ? void 0 : studio.ottCookie) || prefixToOtt(prefix);
       const { axios, cheerio } = providerContext;
       const url = `${baseUrl}/mobile/home?app=1`;
       const fetchHome = () => __async(null, null, function* () {
@@ -452,7 +550,7 @@ var init_netMirrorCommon = __esm({
         });
         return typeof res.data === "string" ? res.data : "";
       });
-      try {
+      {
         let html = yield fetchHome();
         if (html.includes("data-addhash") && !parseHtmlTrays(html, cheerio).length) {
           yield invalidateNetMirrorSession(providerContext, ottCookie);
@@ -475,9 +573,6 @@ var init_netMirrorCommon = __esm({
         }
         homeTrayCache.set(cacheKey, { trays, timestamp: Date.now() });
         return trays;
-      } catch (err) {
-        if (cached && !(signal == null ? void 0 : signal.aborted)) return cached.trays;
-        throw err;
       }
     });
     netMirrorGetPosts = (_0) => __async(null, [_0], function* ({
@@ -499,9 +594,12 @@ var init_netMirrorCommon = __esm({
         const matchedTray = trays.find((tray) => tray.title.toLowerCase() === cleanFilter);
         if (!matchedTray) return [];
         const cookies = yield engineCookies({ providerContext, prefix, studio }, false);
+        const saved = yield loadSavedTitles(providerContext);
+        let learned = 0;
         const posts = yield Promise.all(matchedTray.items.map((_02) => __async(null, [_02], function* ({ id, alt, image }) {
           const titleKey = `${homeScopeKey(baseUrl, prefix, studio)}:${id}`;
-          let title = titleCache.get(titleKey) || (alt == null ? void 0 : alt.trim());
+          const persistKey = savedTitleKey(prefix, id);
+          let title = titleCache.get(titleKey) || saved.get(persistKey) || (alt == null ? void 0 : alt.trim());
           if (!title) {
             try {
               const { data } = yield axios.get(
@@ -509,10 +607,14 @@ var init_netMirrorCommon = __esm({
                 { signal, withCredentials: false, headers: getNetMirrorMobileHeaders(baseUrl, cookies), timeout: 6e3 }
               );
               title = typeof (data == null ? void 0 : data.title) === "string" ? data.title.trim() : "";
-              if (title) titleCache.set(titleKey, title);
+              if (title) {
+                saved.set(persistKey, title);
+                learned++;
+              }
             } catch (e) {
             }
           }
+          if (title) titleCache.set(titleKey, title);
           if (!title) return null;
           return {
             title,
@@ -521,6 +623,7 @@ var init_netMirrorCommon = __esm({
             aspectRatio: prefix === "pv" ? 16 / 9 : void 0
           };
         })));
+        if (learned > 0) yield persistSavedTitles(providerContext);
         return posts.filter((post) => post !== null);
       } catch (err) {
         console.error(`netMirrorGetPosts error [${prefix}]:`, err);
@@ -705,23 +808,6 @@ var init_netMirrorCommon = __esm({
       }
       return episodeList;
     });
-    qualityFromResolution = (line) => {
-      const res = line.match(/RESOLUTION=(\d+)x(\d+)/);
-      if (!res) return void 0;
-      const height = parseInt(res[2], 10);
-      if (height >= 2e3) return "2160";
-      if (height >= 1e3) return "1080";
-      if (height >= 700) return "720";
-      if (height >= 450) return "480";
-      return "360";
-    };
-    qualityFromUrl = (url) => {
-      if (/2160p|4k/i.test(url)) return "2160";
-      if (/720p/.test(url)) return "720";
-      if (/480p/.test(url)) return "480";
-      if (/360p/.test(url)) return "360";
-      return "1080";
-    };
     subtitlesFromTracks = (tracks) => {
       const subtitles = [];
       for (const track of tracks || []) {
@@ -759,14 +845,6 @@ var init_netMirrorCommon = __esm({
       }
       return null;
     });
-    fetchMaster = (axios, url, headers, signal) => __async(null, null, function* () {
-      try {
-        const res = yield axios.get(url, { signal, headers, timeout: TIMEOUT });
-        return typeof res.data === "string" ? res.data : "";
-      } catch (e) {
-        return "";
-      }
-    });
     netMirrorGetStream = (_0) => __async(null, [_0], function* ({
       id: rawId,
       type,
@@ -800,7 +878,7 @@ var init_netMirrorCommon = __esm({
         if (cachedTitle) title = cachedTitle;
       }
       const buildStreams = (cookies) => __async(null, null, function* () {
-        var _a, _b;
+        var _a;
         const playlist = yield fetchPlaylist(axios, baseUrl, prefix, id, title, cookies, signal);
         if (!playlist) return [];
         const subtitles = subtitlesFromTracks(playlist.tracks);
@@ -822,25 +900,11 @@ var init_netMirrorCommon = __esm({
         for (const source of playlist.sources) {
           const rawFile = source == null ? void 0 : source.file;
           if (!rawFile) continue;
+          if (/[?&]in=unknown\b/i.test(rawFile)) continue;
           const sourceUrl = resolveUrl(rawFile, baseUrl);
-          if (looksAbusive(sourceUrl)) continue;
-          const masterText = yield fetchMaster(axios, sourceUrl, headers, signal);
-          if (!masterText || looksAbusive(masterText)) continue;
-          const autoQuality = /q=(\d{3,4})p/.test(rawFile) ? (_a = rawFile.match(/q=(\d{3,4})p/)) == null ? void 0 : _a[1] : "1080";
-          push(sourceUrl, autoQuality, `${serverName} Auto`);
-          const lines = masterText.split(/\r?\n/);
-          for (let i = 0; i < lines.length; i++) {
-            if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
-            const next = (_b = lines[i + 1]) == null ? void 0 : _b.trim();
-            if (!next || next.startsWith("#")) continue;
-            const variantUrl = resolveUrl(next, sourceUrl);
-            if (/^https?:\/\/\//i.test(variantUrl)) continue;
-            push(
-              variantUrl,
-              qualityFromResolution(lines[i]) || qualityFromUrl(variantUrl),
-              `${serverName} HLS`
-            );
-          }
+          const quality = ((_a = rawFile.match(/[?&]q=(\d{3,4})p/)) == null ? void 0 : _a[1]) || (/full\s*hd|1080/i.test((source == null ? void 0 : source.label) || "") ? "1080" : /mid|720/i.test((source == null ? void 0 : source.label) || "") ? "720" : /low|480/i.test((source == null ? void 0 : source.label) || "") ? "480" : "1080");
+          const label = String((source == null ? void 0 : source.label) || "Auto").trim() || "Auto";
+          push(sourceUrl, quality, `${serverName} ${label}`);
         }
         return streams;
       });
@@ -867,7 +931,7 @@ var init_netMirrorCommon = __esm({
 });
 
 // providers/cncStudios.ts
-var STUDIOS, studioOf, studioOptions, clearSessionsIfRequested, makeCatalog, makeGetPosts, makeGetSearchPosts, makeGetMeta, makeGetEpisodes, makeGetStream;
+var STUDIOS, studioOf, studioOptions, clearSessionsIfRequested, makeCatalog, makeWarmup, makeGetPosts, makeGetSearchPosts, makeGetMeta, makeGetEpisodes, makeGetStream;
 var init_cncStudios = __esm({
   "providers/cncStudios.ts"() {
     "use strict";
@@ -920,6 +984,16 @@ var init_cncStudios = __esm({
         catalog2.push({ title, filter: title });
       }
       return catalog2;
+    });
+    makeWarmup = (key) => (..._0) => __async(null, [..._0], function* ({ providerContext } = {}) {
+      if (!providerContext) return false;
+      yield clearSessionsIfRequested(providerContext);
+      const ready = yield ensureNetMirrorSession(providerContext);
+      if (ready) {
+        const studio = studioOf(key);
+        yield getCachedHomeTrays(providerContext, studio.prefix, studioOptions(studio)).catch(() => []);
+      }
+      return ready;
     });
     makeGetPosts = (key) => function(_0) {
       return __async(this, arguments, function* ({
@@ -1015,15 +1089,17 @@ var init_cncStudios = __esm({
 var catalog_exports = {};
 __export(catalog_exports, {
   catalog: () => catalog,
-  genres: () => genres
+  genres: () => genres,
+  warmup: () => warmup
 });
-var catalog, genres;
+var catalog, genres, warmup;
 var init_catalog = __esm({
   "providers/primeVideo/catalog.ts"() {
     "use strict";
     init_cncStudios();
     catalog = makeCatalog("primeVideo");
     genres = [];
+    warmup = makeWarmup("primeVideo");
   }
 });
 

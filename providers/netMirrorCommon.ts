@@ -47,6 +47,7 @@ export const DEFAULT_NET_MIRROR_BASE_URL = "https://net89.cc";
 
 const TIMEOUT = 8000;
 const TOKEN_TTL = 12 * 60 * 60 * 1000;
+const TOKEN_REFRESH_AFTER = 10 * 60 * 60 * 1000;
 const TRAY_TTL = 15 * 60 * 1000;
 
 export const getNetMirrorBaseUrl = async (
@@ -163,10 +164,14 @@ const extractToken = (setCookies: string[]): string | undefined => {
   return undefined;
 };
 
+/** kvStore key of the one session token shared by every NetMirror provider. */
+const SESSION_KEY = "t_hash_t_shared";
+/** verify2.php poll interval; the server flips to "All Done" ~25s after the ad click. */
+const POLL_MS = 1200;
+
 /**
- * Runs the ad-verification unlock for a single ott scope. The `ott` cookie is
- * sent from the very first request so the resulting session is bound to that
- * studio (this is why one shared token played the 220884 teaser for others).
+ * Runs the ad-verification unlock. The resulting token works for every OTT;
+ * the per-request ott=/studio= cookies select the catalog.
  */
 export const unlockNetMirrorMobileSession = async (
   providerContext: ProviderContext,
@@ -196,7 +201,7 @@ export const unlockNetMirrorMobileSession = async (
     const alreadyValid = extractToken(cookiesArr);
     if (alreadyValid) {
       try {
-        await kvStore?.set(`t_hash_t_${ottCookie}`, { token: alreadyValid, ts: Date.now(), baseUrl });
+        await kvStore?.set(SESSION_KEY, { token: alreadyValid, ts: Date.now(), baseUrl });
       } catch {}
       return alreadyValid;
     }
@@ -233,7 +238,7 @@ export const unlockNetMirrorMobileSession = async (
 
     const start = Date.now();
     while (Date.now() - start < 48000) {
-      await new Promise((r) => setTimeout(r, 2500));
+      await new Promise((r) => setTimeout(r, POLL_MS));
       try {
         const vRes = await axios.post(
           `${baseUrl}/mobile/verify2.php`,
@@ -256,7 +261,7 @@ export const unlockNetMirrorMobileSession = async (
         const token = extractToken(readSetCookies(vRes));
         if (token) {
           if (kvStore) {
-            await kvStore.set(`t_hash_t_${ottCookie}`, { token, ts: Date.now(), baseUrl });
+            await kvStore.set(SESSION_KEY, { token, ts: Date.now(), baseUrl });
           }
           return token;
         }
@@ -275,7 +280,7 @@ export const unlockNetMirrorMobileSession = async (
             .catch(() => null);
           const reloadToken = reloadRes ? extractToken(readSetCookies(reloadRes)) : undefined;
           if (reloadToken && kvStore) {
-            await kvStore.set(`t_hash_t_${ottCookie}`, { token: reloadToken, ts: Date.now(), baseUrl });
+            await kvStore.set(SESSION_KEY, { token: reloadToken, ts: Date.now(), baseUrl });
           }
           return reloadToken;
         }
@@ -287,15 +292,16 @@ export const unlockNetMirrorMobileSession = async (
   return undefined;
 };
 
+// One session serves every OTT: the scope travels in the ott=/studio= cookies
+// of each request, as in CNCVerse. So all seven providers share one unlock.
 const unlockSharedSession = (
   providerContext: ProviderContext,
-  baseUrl: string,
-  ottCookie: string
+  baseUrl: string
 ): Promise<string | undefined> => {
-  const key = `${baseUrl}:${ottCookie}`;
+  const key = baseUrl;
   let promise = unlockLocks.get(key);
   if (!promise) {
-    promise = unlockNetMirrorMobileSession(providerContext, baseUrl, ottCookie).finally(() => {
+    promise = unlockNetMirrorMobileSession(providerContext, baseUrl, "nf").finally(() => {
       unlockLocks.delete(key);
     });
     unlockLocks.set(key, promise);
@@ -316,16 +322,21 @@ export const getNetMirrorCookie = async (
   let token: string | undefined;
   try {
     const manual = usableSessionToken(await kvStore?.get<string>("t_hash_t"));
-    const cached = await kvStore?.get<CachedToken>(`t_hash_t_${ottCookie}`);
+    const cached = await kvStore?.get<CachedToken>(SESSION_KEY);
     if (manual) {
       token = manual;
     } else if (cached?.baseUrl === baseUrl && Date.now() - cached.ts < TOKEN_TTL) {
       token = usableSessionToken(cached.token);
+      // Renew well before the 12h expiry, in the background, so a returning
+      // user never sits through the ~30s ad verification.
+      if (token && unlockIfMissing && Date.now() - cached.ts > TOKEN_REFRESH_AFTER) {
+        unlockSharedSession(providerContext, baseUrl).catch(() => {});
+      }
     }
   } catch {}
 
   if (!token && unlockIfMissing) {
-    token = await unlockSharedSession(providerContext, baseUrl, ottCookie);
+    token = await unlockSharedSession(providerContext, baseUrl);
   }
 
   const parts = [
@@ -337,12 +348,33 @@ export const getNetMirrorCookie = async (
   return parts.join("; ");
 };
 
+/**
+ * Makes sure the shared session is usable for the next few hours. The app
+ * calls this at launch, so the ~35s server-side ad verification runs in the
+ * background instead of while the user waits for a home page or a video.
+ */
+export const ensureNetMirrorSession = async (
+  providerContext: ProviderContext
+): Promise<boolean> => {
+  const { kvStore } = providerContext;
+  const baseUrl = await getNetMirrorBaseUrl(providerContext);
+  try {
+    if (usableSessionToken(await kvStore?.get<string>("t_hash_t"))) return true;
+    const cached = await kvStore?.get<CachedToken>(SESSION_KEY);
+    if (cached?.baseUrl === baseUrl && usableSessionToken(cached.token) &&
+        Date.now() - cached.ts < TOKEN_REFRESH_AFTER) {
+      return true;
+    }
+  } catch {}
+  return Boolean(await unlockSharedSession(providerContext, baseUrl));
+};
+
 export const invalidateNetMirrorSession = async (
   providerContext: ProviderContext,
   ottCookie: string
 ) => {
   try {
-    await providerContext.kvStore.delete(`t_hash_t_${ottCookie}`);
+    await providerContext.kvStore.delete(SESSION_KEY);
   } catch {}
 };
 
@@ -476,6 +508,45 @@ interface HomeTray { title: string; items: HomeTrayItem[]; }
 
 const homeTrayCache = new Map<string, { trays: HomeTray[]; timestamp: number }>();
 const titleCache = new Map<string, string>();
+
+/**
+ * Home tray items carry no title, so each one costs a post.php call. Titles
+ * never change, so keep them across app restarts: rows then render at once.
+ */
+const SAVED_TITLES_KEY = "nm_titles_v1";
+const SAVED_TITLES_MAX = 4000;
+let savedTitles: Map<string, string> | null = null;
+let savedTitlesLoad: Promise<Map<string, string>> | null = null;
+const savedTitleKey = (prefix: NetMirrorOtt, id: string) => `${prefix || "nf"}:${id}`;
+
+const loadSavedTitles = (providerContext: ProviderContext): Promise<Map<string, string>> => {
+  if (savedTitles) return Promise.resolve(savedTitles);
+  if (!savedTitlesLoad) {
+    savedTitlesLoad = (async () => {
+      let entries: [string, string][] = [];
+      try {
+        const raw = await providerContext.kvStore?.get<Record<string, string>>(SAVED_TITLES_KEY);
+        if (raw && typeof raw === "object") entries = Object.entries(raw);
+      } catch {}
+      savedTitles = new Map(entries);
+      return savedTitles;
+    })();
+  }
+  return savedTitlesLoad;
+};
+
+const persistSavedTitles = async (providerContext: ProviderContext) => {
+  if (!savedTitles) return;
+  while (savedTitles.size > SAVED_TITLES_MAX) {
+    const oldest = savedTitles.keys().next().value;
+    if (oldest === undefined) break;
+    savedTitles.delete(oldest);
+  }
+  try {
+    await providerContext.kvStore?.set(SAVED_TITLES_KEY, Object.fromEntries(savedTitles));
+  } catch {}
+};
+
 const homeScopeKey = (baseUrl: string, prefix: NetMirrorOtt, studio?: StudioOptions) =>
   `${baseUrl}:${studio?.ottCookie || prefixToOtt(prefix)}:${studio?.studioCookie || ""}`;
 
@@ -543,18 +614,81 @@ const parseHtmlTrays = (html: string, cheerio: any): HomeTray[] => {
   return trays;
 };
 
+/**
+ * Home rows are kept on the device, so a provider's home page renders at once
+ * even when the shared session has expired and the ~35s ad verification has to
+ * run again. Stale rows are refreshed in the background.
+ */
+const SAVED_HOME_PREFIX = "nm_home_v1:";
+const SAVED_HOME_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const homeRefreshes = new Map<string, Promise<HomeTray[]>>();
+
+const refreshHomeTrays = (
+  providerContext: ProviderContext,
+  prefix: NetMirrorOtt,
+  studio: StudioOptions | undefined,
+  baseUrl: string,
+  cacheKey: string,
+  signal?: AbortSignal
+): Promise<HomeTray[]> => {
+  let promise = homeRefreshes.get(cacheKey);
+  if (!promise) {
+    promise = fetchHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, signal)
+      .then(async (trays) => {
+        try {
+          await providerContext.kvStore?.set(SAVED_HOME_PREFIX + cacheKey, {
+            trays,
+            timestamp: Date.now(),
+          });
+        } catch {}
+        return trays;
+      })
+      .finally(() => homeRefreshes.delete(cacheKey));
+    homeRefreshes.set(cacheKey, promise);
+  }
+  return promise;
+};
+
 export const getCachedHomeTrays = async (
   providerContext: ProviderContext,
   prefix: NetMirrorOtt,
   studio?: StudioOptions,
   signal?: AbortSignal
 ): Promise<HomeTray[]> => {
-  const ottCookie = studio?.ottCookie || prefixToOtt(prefix);
   const baseUrl = await getNetMirrorBaseUrl(providerContext);
   const cacheKey = homeScopeKey(baseUrl, prefix, studio);
-  const cached = homeTrayCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < TRAY_TTL) return cached.trays;
+  let cached = homeTrayCache.get(cacheKey);
+  if (!cached) {
+    try {
+      const saved = await providerContext.kvStore?.get<{ trays: HomeTray[]; timestamp: number }>(
+        SAVED_HOME_PREFIX + cacheKey
+      );
+      if (saved && Array.isArray(saved.trays) && saved.trays.length &&
+          Date.now() - saved.timestamp < SAVED_HOME_MAX_AGE) {
+        cached = saved;
+        homeTrayCache.set(cacheKey, saved);
+      }
+    } catch {}
+  }
+  if (cached) {
+    if (Date.now() - cached.timestamp >= TRAY_TTL) {
+      // Not tied to the caller's signal: leaving the screen must not waste it.
+      refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey).catch(() => {});
+    }
+    return cached.trays;
+  }
+  return refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, signal);
+};
 
+const fetchHomeTrays = async (
+  providerContext: ProviderContext,
+  prefix: NetMirrorOtt,
+  studio: StudioOptions | undefined,
+  baseUrl: string,
+  cacheKey: string,
+  signal?: AbortSignal
+): Promise<HomeTray[]> => {
+  const ottCookie = studio?.ottCookie || prefixToOtt(prefix);
   const { axios, cheerio } = providerContext;
   const url = `${baseUrl}/mobile/home?app=1`;
   const fetchHome = async () => {
@@ -580,7 +714,7 @@ export const getCachedHomeTrays = async (
     return typeof res.data === "string" ? res.data : "";
   };
 
-  try {
+  {
     let html = await fetchHome();
     if (html.includes("data-addhash") && !parseHtmlTrays(html, cheerio).length) {
       await invalidateNetMirrorSession(providerContext, ottCookie);
@@ -607,9 +741,6 @@ export const getCachedHomeTrays = async (
     }
     homeTrayCache.set(cacheKey, { trays, timestamp: Date.now() });
     return trays;
-  } catch (err) {
-    if (cached && !signal?.aborted) return cached.trays;
-    throw err;
   }
 };
 
@@ -641,9 +772,12 @@ export const netMirrorGetPosts = async ({
     if (!matchedTray) return [];
 
     const cookies = await engineCookies({ providerContext, prefix, studio }, false);
+    const saved = await loadSavedTitles(providerContext);
+    let learned = 0;
     const posts = await Promise.all(matchedTray.items.map(async ({ id, alt, image }) => {
       const titleKey = `${homeScopeKey(baseUrl, prefix, studio)}:${id}`;
-      let title = titleCache.get(titleKey) || alt?.trim();
+      const persistKey = savedTitleKey(prefix, id);
+      let title = titleCache.get(titleKey) || saved.get(persistKey) || alt?.trim();
       if (!title) {
         try {
           const { data } = await axios.get(
@@ -651,9 +785,13 @@ export const netMirrorGetPosts = async ({
             { signal, withCredentials: false, headers: getNetMirrorMobileHeaders(baseUrl, cookies), timeout: 6000 }
           );
           title = typeof data?.title === "string" ? data.title.trim() : "";
-          if (title) titleCache.set(titleKey, title);
+          if (title) {
+            saved.set(persistKey, title);
+            learned++;
+          }
         } catch {}
       }
+      if (title) titleCache.set(titleKey, title);
       if (!title) return null;
       return {
         title,
@@ -662,6 +800,7 @@ export const netMirrorGetPosts = async ({
         aspectRatio: prefix === "pv" ? 16 / 9 : undefined,
       };
     }));
+    if (learned > 0) await persistSavedTitles(providerContext);
     return posts.filter((post) => post !== null);
   } catch (err) {
     console.error(`netMirrorGetPosts error [${prefix}]:`, err);
@@ -882,25 +1021,6 @@ export const netMirrorGetEpisodes = async ({
   return episodeList;
 };
 
-const qualityFromResolution = (line: string): Stream["quality"] | undefined => {
-  const res = line.match(/RESOLUTION=(\d+)x(\d+)/);
-  if (!res) return undefined;
-  const height = parseInt(res[2], 10);
-  if (height >= 2000) return "2160";
-  if (height >= 1000) return "1080";
-  if (height >= 700) return "720";
-  if (height >= 450) return "480";
-  return "360";
-};
-
-const qualityFromUrl = (url: string): Stream["quality"] => {
-  if (/2160p|4k/i.test(url)) return "2160";
-  if (/720p/.test(url)) return "720";
-  if (/480p/.test(url)) return "480";
-  if (/360p/.test(url)) return "360";
-  return "1080";
-};
-
 const subtitlesFromTracks = (tracks: any[]): TextTracks => {
   const subtitles: TextTracks = [];
   for (const track of tracks || []) {
@@ -947,20 +1067,6 @@ const fetchPlaylist = async (
     } catch {}
   }
   return null;
-};
-
-const fetchMaster = async (
-  axios: any,
-  url: string,
-  headers: Record<string, string>,
-  signal?: AbortSignal
-): Promise<string> => {
-  try {
-    const res = await axios.get(url, { signal, headers, timeout: TIMEOUT });
-    return typeof res.data === "string" ? res.data : "";
-  } catch {
-    return "";
-  }
 };
 
 export const netMirrorGetStream = async ({
@@ -1030,34 +1136,23 @@ export const netMirrorGetStream = async ({
       });
     };
 
+    // Like CNCVerse, hand the playlist's own HLS URLs straight to the player
+    // (it picks variants itself) instead of downloading every master first,
+    // which cost ~1s per source before playback could start.
     for (const source of playlist.sources) {
       const rawFile = source?.file;
       if (!rawFile) continue;
+      // in=unknown means the server did not accept the session: these URLs
+      // only serve the 220884 teaser, so drop them and let the caller re-unlock.
+      if (/[?&]in=unknown\b/i.test(rawFile)) continue;
       const sourceUrl = resolveUrl(rawFile, baseUrl);
-      if (looksAbusive(sourceUrl)) continue;
-
-      const masterText = await fetchMaster(axios, sourceUrl, headers, signal);
-      if (!masterText || looksAbusive(masterText)) continue;
-
-      const autoQuality: Stream["quality"] =
-        /q=(\d{3,4})p/.test(rawFile) ? (rawFile.match(/q=(\d{3,4})p/)?.[1] as Stream["quality"]) : "1080";
-      push(sourceUrl, autoQuality, `${serverName} Auto`);
-
-      const lines = masterText.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
-        const next = lines[i + 1]?.trim();
-        if (!next || next.startsWith("#")) continue;
-        const variantUrl = resolveUrl(next, sourceUrl);
-        // The server blanks the CDN host (https:///files/...) for untrusted
-        // sessions; such a variant can never load, so leave only the master.
-        if (/^https?:\/\/\//i.test(variantUrl)) continue;
-        push(
-          variantUrl,
-          qualityFromResolution(lines[i]) || qualityFromUrl(variantUrl),
-          `${serverName} HLS`
-        );
-      }
+      const quality: Stream["quality"] =
+        (rawFile.match(/[?&]q=(\d{3,4})p/)?.[1] as Stream["quality"]) ||
+        (/full\s*hd|1080/i.test(source?.label || "") ? "1080" :
+         /mid|720/i.test(source?.label || "") ? "720" :
+         /low|480/i.test(source?.label || "") ? "480" : "1080");
+      const label = String(source?.label || "Auto").trim() || "Auto";
+      push(sourceUrl, quality, `${serverName} ${label}`);
     }
     return streams;
   };

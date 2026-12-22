@@ -12,6 +12,7 @@ import {
   DEFAULT_NET_MIRROR_BASE_URL,
   NetMirrorOtt,
   StudioOptions,
+  ensureNetMirrorSession,
   getCachedHomeTrays,
   netMirrorGetEpisodes,
   netMirrorGetMeta,
@@ -105,6 +106,23 @@ export const makeCatalog =
       catalog.push({ title, filter: title });
     }
     return catalog;
+  };
+
+/**
+ * Called by the app at launch: unlocks the shared session in the background
+ * (all seven NetMirror providers share it) and refreshes this studio's home
+ * rows, so neither the home page nor the first video waits for the ~35s unlock.
+ */
+export const makeWarmup = (key: StudioKey) =>
+  async ({ providerContext }: { providerContext?: ProviderContext } = {}): Promise<boolean> => {
+    if (!providerContext) return false;
+    await clearSessionsIfRequested(providerContext);
+    const ready = await ensureNetMirrorSession(providerContext);
+    if (ready) {
+      const studio = studioOf(key);
+      await getCachedHomeTrays(providerContext, studio.prefix, studioOptions(studio)).catch(() => []);
+    }
+    return ready;
   };
 
 export const makeGetPosts = (key: StudioKey) =>
