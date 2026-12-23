@@ -11,6 +11,7 @@ import {
   landscapeThumb,
   parseInitialData,
   parseComments,
+  parseCommentSorts,
   pickImage,
   relativeTime,
   watchUrl as buildWatchUrl,
@@ -31,7 +32,10 @@ export const getMeta = async function ({
 
   try {
     const res = await axios.get(watchUrl, { headers: defaultHeaders });
-    const $ = cheerio.load(res.data);
+    // The tags read here are all in the head; the rest is 1.5 MB of scripts.
+    const html = String(res.data);
+    const headEnd = html.indexOf("</head>");
+    const $ = cheerio.load(headEnd > 0 ? html.slice(0, headEnd) : html);
 
     let title =
       $('meta[name="title"]').attr("content") ||
@@ -247,7 +251,12 @@ export const getComments = async function ({
   continuation?: string;
   signal?: AbortSignal;
   providerContext: ProviderContext;
-}): Promise<{ comments: Comment[]; count: string; continuation?: string }> {
+}): Promise<{
+  comments: Comment[];
+  count: string;
+  continuation?: string;
+  sorts?: { label: string; token: string }[];
+}> {
   const empty = { comments: [] as Comment[], count: "", continuation: undefined };
   const { axios } = providerContext;
 
@@ -299,6 +308,7 @@ export const getComments = async function ({
       comments: parsed.comments,
       count: parsed.count,
       continuation: parsed.continuation,
+      sorts: parseCommentSorts(res.data),
     };
   } catch (err) {
     console.error("YouTube getComments error:", err);

@@ -109,11 +109,22 @@ __export(posts_exports, {
   getPosts: () => getPosts,
   getSearchPosts: () => getSearchPosts
 });
-var DB_BASE, getPosts, getSearchPosts;
+function tmdb(axios, path, params, signal) {
+  return __async(this, null, function* () {
+    const response = yield axios.get(`${TMDB_BASE}${path}`, {
+      signal,
+      params: __spreadValues({ api_key: TMDB_KEY, language: "en-US" }, params)
+    });
+    return response.data || {};
+  });
+}
+var TMDB_BASE, TMDB_KEY, SITE_BASE, getPosts, getSearchPosts;
 var init_posts = __esm({
   "providers/1flex/posts.ts"() {
     "use strict";
-    DB_BASE = "https://db.1flex.org";
+    TMDB_BASE = "https://api.themoviedb.org/3";
+    TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
+    SITE_BASE = "https://1flextv.org";
     getPosts = function(_0) {
       return __async(this, arguments, function* ({
         filter,
@@ -122,18 +133,9 @@ var init_posts = __esm({
         signal,
         providerContext
       }) {
-        var _a;
         const { axios } = providerContext;
         const cleanFilter = filter ? filter.startsWith("/") ? filter : `/${filter}` : "/discover/movie?sort_by=popularity.desc&vote_count.gte=500";
-        const url = `${DB_BASE}${cleanFilter}${cleanFilter.includes("?") ? "&" : "?"}page=${page}`;
-        const response = yield axios.get(url, {
-          signal,
-          headers: __spreadProps(__spreadValues({}, providerContext.commonHeaders), {
-            Referer: "https://www.1flex.org/",
-            Origin: "https://www.1flex.org"
-          })
-        });
-        const results = ((_a = response.data) == null ? void 0 : _a.results) || [];
+        const results = cleanFilter.includes("tv") ? (yield tmdb(axios, "/trending/tv/week", { page }, signal)).results || [] : (yield tmdb(axios, "/trending/all/week", { page }, signal)).results || [];
         return results.filter((item) => {
           const hasPoster = Boolean(item.poster_path);
           const isReleased = Boolean(item.release_date || item.first_air_date);
@@ -148,7 +150,7 @@ var init_posts = __esm({
           const image = item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : "";
           return {
             title,
-            link: `https://www.1flex.org/play?id=${item.id}&type=${mediaType}`,
+            link: `${SITE_BASE}/play?id=${item.id}&type=${mediaType}`,
             image,
             tag: mediaType.toUpperCase(),
             cornerTag: item.vote_average ? Number(item.vote_average).toFixed(1) : void 0
@@ -164,17 +166,8 @@ var init_posts = __esm({
         signal,
         providerContext
       }) {
-        var _a;
         const { axios } = providerContext;
-        const url = `${DB_BASE}/search/multi?query=${encodeURIComponent(searchQuery)}&page=${page}`;
-        const response = yield axios.get(url, {
-          signal,
-          headers: __spreadProps(__spreadValues({}, providerContext.commonHeaders), {
-            Referer: "https://www.1flex.org/",
-            Origin: "https://www.1flex.org"
-          })
-        });
-        const results = ((_a = response.data) == null ? void 0 : _a.results) || [];
+        const results = (yield tmdb(axios, "/search/multi", { query: searchQuery, page, include_adult: false }, signal)).results || [];
         return results.filter((item) => item.media_type === "movie" || item.media_type === "tv").map((item) => {
           const isMovie = item.media_type === "movie";
           const mediaType = isMovie ? "movie" : "tv";
@@ -182,7 +175,7 @@ var init_posts = __esm({
           const image = item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : "";
           return {
             title,
-            link: `https://www.1flex.org/play?id=${item.id}&type=${mediaType}`,
+            link: `${SITE_BASE}/play?id=${item.id}&type=${mediaType}`,
             image,
             tag: mediaType.toUpperCase(),
             cornerTag: item.vote_average ? Number(item.vote_average).toFixed(1) : void 0
@@ -217,11 +210,12 @@ function parseLink(link) {
     };
   }
 }
-var DB_BASE2, getMeta;
+var TMDB_BASE2, TMDB_KEY2, getMeta;
 var init_meta = __esm({
   "providers/1flex/meta.ts"() {
     "use strict";
-    DB_BASE2 = "https://db.1flex.org";
+    TMDB_BASE2 = "https://api.themoviedb.org/3";
+    TMDB_KEY2 = "3d23f188636939a03d87c98dd1916c5e";
     getMeta = function(_0) {
       return __async(this, arguments, function* ({
         link,
@@ -231,12 +225,8 @@ var init_meta = __esm({
         const { axios } = providerContext;
         const { id, type } = parseLink(link);
         const isMovie = type === "movie";
-        const endpoint = isMovie ? `${DB_BASE2}/movie/${id}?append_to_response=images,videos,releases,credits,similar` : `${DB_BASE2}/tv/${id}?append_to_response=images,videos,content_ratings,credits,similar,external_ids`;
-        const response = yield axios.get(endpoint, {
-          headers: __spreadProps(__spreadValues({}, providerContext.commonHeaders), {
-            Referer: "https://www.1flex.org/",
-            Origin: "https://www.1flex.org"
-          })
+        const response = yield axios.get(`${TMDB_BASE2}/${isMovie ? "movie" : "tv"}/${id}`, {
+          params: { api_key: TMDB_KEY2, language: "en-US", append_to_response: "credits,external_ids,content_ratings" }
         });
         const data = response.data;
         if (!data) {
@@ -4571,7 +4561,7 @@ function parseStreamLink(link, defaultType) {
     };
   }
 }
-var CORE_BASE, DB_BASE3, getStream;
+var CORE_BASE, TMDB_BASE3, TMDB_KEY3, getStream;
 var init_stream = __esm({
   "providers/1flex/stream.ts"() {
     "use strict";
@@ -4580,7 +4570,8 @@ var init_stream = __esm({
     init_movy();
     init_vidstuck();
     CORE_BASE = "https://core.vidzee.wtf";
-    DB_BASE3 = "https://db.1flex.org";
+    TMDB_BASE3 = "https://api.themoviedb.org/3";
+    TMDB_KEY3 = "3d23f188636939a03d87c98dd1916c5e";
     getStream = function(_0) {
       return __async(this, arguments, function* ({
         link,
@@ -4608,14 +4599,11 @@ var init_stream = __esm({
         const metaPromise = (() => __async(null, null, function* () {
           if (tmdbId && (!title || !year || !imdbId)) {
             try {
-              const metaUrl = `${DB_BASE3}/${isMovie ? "movie" : "tv"}/${tmdbId}`;
+              const metaUrl = `${TMDB_BASE3}/${isMovie ? "movie" : "tv"}/${tmdbId}`;
               const res = yield axios.get(metaUrl, {
                 signal,
                 timeout: 2e3,
-                headers: __spreadProps(__spreadValues({}, providerContext.commonHeaders), {
-                  Referer: "https://www.1flex.org/",
-                  Origin: "https://www.1flex.org"
-                })
+                params: { api_key: TMDB_KEY3 }
               });
               const d = res.data;
               if (d) {
@@ -4784,11 +4772,12 @@ function parseEpisodeUrl(url) {
     };
   }
 }
-var DB_BASE4, getEpisodes;
+var TMDB_BASE4, TMDB_KEY4, getEpisodes;
 var init_episodes = __esm({
   "providers/1flex/episodes.ts"() {
     "use strict";
-    DB_BASE4 = "https://db.1flex.org";
+    TMDB_BASE4 = "https://api.themoviedb.org/3";
+    TMDB_KEY4 = "3d23f188636939a03d87c98dd1916c5e";
     getEpisodes = function(_0) {
       return __async(this, arguments, function* ({
         url,
@@ -4797,13 +4786,7 @@ var init_episodes = __esm({
         var _a;
         const { axios } = providerContext;
         const { id, season } = parseEpisodeUrl(url);
-        const endpoint = `${DB_BASE4}/tv/${id}/season/${season}`;
-        const response = yield axios.get(endpoint, {
-          headers: __spreadProps(__spreadValues({}, providerContext.commonHeaders), {
-            Referer: "https://www.1flex.org/",
-            Origin: "https://www.1flex.org"
-          })
-        });
+        const response = yield axios.get(`${TMDB_BASE4}/tv/${id}/season/${season}`, { params: { api_key: TMDB_KEY4, language: "en-US" } });
         const episodes = ((_a = response.data) == null ? void 0 : _a.episodes) || [];
         return episodes.map((ep) => ({
           title: `Episode ${ep.episode_number}: ${ep.name || ""}`.trim(),

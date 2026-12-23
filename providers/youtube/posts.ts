@@ -4,10 +4,16 @@ import {
   collectVideos,
   extractContinuationToken,
   extractInnertubeConfig,
+  extractVisitorData,
   isShortsQuery,
   parseContinuationResponse,
   parseInitialData,
+  parsePlaylistPanel,
+  parseWatchNext,
+  type WatchDetails,
+  parseShortsSequence,
   parseSuggestions,
+  shortsSequenceParams,
   InnertubeConfig,
   FALLBACK_CLIENT_VERSION,
 } from "./parse";
@@ -72,16 +78,206 @@ async function writeToken(
   }
 }
 
+/**
+ * "tamil songs {sp:CAMSBAgCEAE=}" is the search "tamil songs" with YouTube's
+ * own result filter: newest, most viewed this week, and so on.
+ */
+function splitFilter(query: string): { text: string; sp: string } {
+  const match = (query || "").match(/^(.*?)\s*\{sp:([^}]+)\}\s*$/);
+  return match ? { text: match[1], sp: match[2] } : { text: query, sp: "" };
+}
+
+async function rememberVisitor(ctx: ProviderContext, visitor?: string) {
+  if (!visitor) return;
+  try {
+    if (!(await ctx.kvStore?.get("youtube_visitor_data"))) {
+      await ctx.kvStore?.set("youtube_visitor_data", visitor);
+    }
+  } catch {
+    // kvStore is optional.
+  }
+}
+
+async function innertube(
+  ctx: ProviderContext,
+  endpoint: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<any> {
+  let visitorData: string | undefined;
+  try {
+    visitorData = (await ctx.kvStore?.get<string>("youtube_visitor_data")) || undefined;
+  } catch {
+    // kvStore is optional.
+  }
+  const res = await ctx.axios.post(
+    `https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`,
+    {
+      context: {
+        client: {
+          clientName: "WEB",
+          clientVersion: innertubeConfig.clientVersion,
+          hl: "en",
+          gl: "IN",
+          visitorData,
+        },
+      },
+      ...body,
+    },
+    {
+      headers: {
+        ...YT_HEADERS,
+        "Content-Type": "application/json",
+        "X-YouTube-Client-Name": "1",
+        "X-YouTube-Client-Version": innertubeConfig.clientVersion,
+        ...(visitorData ? { "X-Goog-Visitor-Id": visitorData } : {}),
+        Origin: "https://www.youtube.com",
+      },
+      timeout: 8000,
+      signal,
+    },
+  );
+  await rememberVisitor(ctx, extractVisitorData(res.data));
+  return res.data;
+}
+
+/**
+ * The endless Shorts feed YouTube itself plays: what comes after `videoId`, or
+ * the next batch for `continuation`. Every call returns a fresh selection.
+ */
+export const getShortsFeed = async function ({
+  videoId,
+  continuation,
+  signal,
+  providerContext,
+}: {
+  videoId?: string;
+  continuation?: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<{ posts: Post[]; continuation?: string }> {
+  if (!videoId && !continuation) return { posts: [] };
+  const data = await innertube(
+    providerContext,
+    "reel/reel_watch_sequence",
+    continuation ? { continuation } : { sequenceParams: shortsSequenceParams(videoId!) },
+    signal,
+  );
+  return parseShortsSequence(data);
+};
+
+/** Videos YouTube suggests next to `videoId`. */
+export const getRelated = async function ({
+  videoId,
+  signal,
+  providerContext,
+}: {
+  videoId: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<Post[]> {
+  const data = await innertube(providerContext, "next", { videoId }, signal);
+  return collectVideos(data, "videos").filter((v) => v.videoId !== videoId);
+};
+
+/**
+ * Title, channel, likes, description, related videos and the comments token of
+ * a video. A single JSON request: the watch page itself is 1.5 MB of HTML.
+ */
+export const getWatch = async function ({
+  videoId,
+  signal,
+  providerContext,
+}: {
+  videoId: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<WatchDetails> {
+  const data = await innertube(providerContext, "next", { videoId }, signal);
+  return parseWatchNext(data, videoId);
+};
+
+/**
+ * One page of search results: videos and Shorts apart, and the token of the
+ * next page. `query` may end in a result filter: "cricket {sp:...}".
+ */
+export const getSearch = async function ({
+  query,
+  continuation,
+  signal,
+  providerContext,
+}: {
+  query?: string;
+  continuation?: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<{ videos: Post[]; shorts: Post[]; continuation?: string }> {
+  const { text, sp } = splitFilter(query || "");
+  const data = await innertube(
+    providerContext,
+    "search",
+    continuation ? { continuation } : { query: text, ...(sp ? { params: sp } : {}) },
+    signal,
+  );
+  return {
+    videos: collectVideos(data, "videos").filter((v) => !v.isShort),
+    shorts: collectVideos(data, "shorts"),
+    continuation: extractContinuationToken(data),
+  };
+};
+
+/** The video a channel is streaming live right now, if it is. */
+export const getLive = async function ({
+  channelId,
+  signal,
+  providerContext,
+}: {
+  channelId: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<{ videoId?: string }> {
+  const data = await innertube(
+    providerContext,
+    "navigation/resolve_url",
+    { url: `https://www.youtube.com/channel/${channelId}/live` },
+    signal,
+  );
+  const videoId = data?.endpoint?.watchEndpoint?.videoId;
+  return { videoId: typeof videoId === "string" ? videoId : undefined };
+};
+
+/** YouTube's automatic mix ("radio") that starts from `videoId`. */
+export const getMix = async function ({
+  videoId,
+  signal,
+  providerContext,
+}: {
+  videoId: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<{ title: string; posts: Post[] }> {
+  const data = await innertube(
+    providerContext,
+    "next",
+    { videoId, playlistId: `RD${videoId}` },
+    signal,
+  );
+  return parsePlaylistPanel(data);
+};
+
 async function fetchFirstPage(
   ctx: ProviderContext,
   query: string,
   mode: "videos" | "shorts",
 ): Promise<Post[]> {
+  const { text, sp } = splitFilter(query);
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-    query,
-  )}`;
+    text,
+  )}${sp ? `&sp=${encodeURIComponent(sp)}` : ""}`;
   const res = await ctx.axios.get(url, { headers: YT_HEADERS });
   innertubeConfig = extractInnertubeConfig(res.data);
+  // The player needs a visitor id; saving one here spares it a page load.
+  await rememberVisitor(ctx, extractVisitorData(res.data));
 
   const data = parseInitialData(res.data);
   if (!data) return [];

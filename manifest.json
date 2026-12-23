@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-11-13T11:23:01Z",
+  "updatedAt": "2026-12-23T15:13:35Z",
   "providers": [
     {
       "id": "1flex",
@@ -35,11 +35,43 @@
       "icon": null
     },
     {
+      "id": "CricfyProvider",
+      "name": "Cricfy Provider",
+      "version": "1.0.0",
+      "description": null,
+      "bundleUrl": "bundled/CricfyProvider.js",
+      "icon": null
+    },
+    {
+      "id": "JioTvplus",
+      "name": "Jio Tvplus",
+      "version": "1.0.0",
+      "description": null,
+      "bundleUrl": "bundled/JioTvplus.js",
+      "icon": null
+    },
+    {
       "id": "Joya9tv",
       "name": "Joya9tv",
       "version": "1.0.0",
       "description": null,
       "bundleUrl": "bundled/Joya9tv.js",
+      "icon": null
+    },
+    {
+      "id": "PlayZTV",
+      "name": "Play ZTV",
+      "version": "1.0.0",
+      "description": null,
+      "bundleUrl": "bundled/PlayZTV.js",
+      "icon": null
+    },
+    {
+      "id": "Sportzx",
+      "name": "Sportzx",
+      "version": "1.0.0",
+      "description": null,
+      "bundleUrl": "bundled/Sportzx.js",
       "icon": null
     },
     {
@@ -272,6 +304,14 @@
       "version": "1.0.0",
       "description": null,
       "bundleUrl": "bundled/pixar.js",
+      "icon": null
+    },
+    {
+      "id": "play4u",
+      "name": "Play4u",
+      "version": "1.0.0",
+      "description": null,
+      "bundleUrl": "bundled/play4u.js",
       "icon": null
     },
     {

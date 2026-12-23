@@ -1,0 +1,1 @@
+import { makeCatalog } from "../liveM3u"; export const catalog = makeCatalog({ name: "Cricfy", url: "https://playlist-storage.pages.dev/PLAYLIST/freelivesports.m3u", fallback:["https://raw.githubusercontent.com/FunctionError/PiratesTv/refs/heads/main/combined_playlist.m3u"] }); export const genres = [];

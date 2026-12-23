@@ -1,6 +1,7 @@
 import { Info, ProviderContext } from "../types";
 
-const DB_BASE = "https://db.1flex.org";
+const TMDB_BASE = "https://api.themoviedb.org/3";
+const TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
 
 function parseLink(link: string): { id: string; type: string } {
   try {
@@ -33,16 +34,8 @@ export const getMeta = async function ({
   const { id, type } = parseLink(link);
   const isMovie = type === "movie";
 
-  const endpoint = isMovie
-    ? `${DB_BASE}/movie/${id}?append_to_response=images,videos,releases,credits,similar`
-    : `${DB_BASE}/tv/${id}?append_to_response=images,videos,content_ratings,credits,similar,external_ids`;
-
-  const response = await axios.get(endpoint, {
-    headers: {
-      ...providerContext.commonHeaders,
-      Referer: "https://www.1flex.org/",
-      Origin: "https://www.1flex.org",
-    },
+  const response = await axios.get(`${TMDB_BASE}/${isMovie ? "movie" : "tv"}/${id}`, {
+    params: { api_key: TMDB_KEY, language: "en-US", append_to_response: "credits,external_ids,content_ratings" },
   });
 
   const data = response.data;

@@ -1,6 +1,7 @@
 import { EpisodeLink, ProviderContext } from "../types";
 
-const DB_BASE = "https://db.1flex.org";
+const TMDB_BASE = "https://api.themoviedb.org/3";
+const TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
 
 function parseEpisodeUrl(url: string): { id: string; season: number } {
   try {
@@ -32,14 +33,7 @@ export const getEpisodes = async function ({
   const { axios } = providerContext;
   const { id, season } = parseEpisodeUrl(url);
 
-  const endpoint = `${DB_BASE}/tv/${id}/season/${season}`;
-  const response = await axios.get(endpoint, {
-    headers: {
-      ...providerContext.commonHeaders,
-      Referer: "https://www.1flex.org/",
-      Origin: "https://www.1flex.org",
-    },
-  });
+  const response = await axios.get(`${TMDB_BASE}/tv/${id}/season/${season}`, { params: { api_key: TMDB_KEY, language: "en-US" } });
 
   const episodes: any[] = response.data?.episodes || [];
   return episodes.map((ep) => ({

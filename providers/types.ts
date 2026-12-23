@@ -68,7 +68,11 @@ export interface Stream {
   headers?: any;
   skip?: SkipInterval[];
   /** Adaptive (single-track) MP4 files: which track, byte size, codec, kbps. */
-  kind?: "video" | "audio";
+  kind?: "video" | "audio" | "dash";
+  /** With kind "dash": byte ranges and codec, to build a manifest from. */
+  dash?: Record<string, any>;
+  /** First stream only: title, channel and views of the video. */
+  info?: Record<string, any>;
   size?: number;
   codec?: string;
   bitrate?: number;

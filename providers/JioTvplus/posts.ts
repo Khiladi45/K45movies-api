@@ -1,0 +1,1 @@
+import { makePosts, makeSearch } from "../liveM3u"; const source={name:"Jio TV+",url:"https://sxcce.dpdns.org/jtv.m3u"}; export const getPosts=makePosts(source); export const getSearchPosts=makeSearch(source);

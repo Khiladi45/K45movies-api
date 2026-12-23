@@ -69,19 +69,19 @@ var init_catalog = __esm({
     catalog = [
       {
         title: "Recent",
-        filter: "/anime/zoro/recent-episodes"
+        filter: "/home"
       },
       {
         title: "Top Airing",
-        filter: "/anime/zoro/top-airing"
+        filter: "/home"
       },
       {
         title: "Most Popular",
-        filter: "/anime/zoro/most-popular"
+        filter: "/most-popular"
       },
       {
         title: "Most Favorited",
-        filter: "/anime/zoro/most-favorite"
+        filter: "/most-popular"
       }
     ];
     genres = [];
@@ -160,24 +160,19 @@ function posts(_0) {
   return __async(this, arguments, function* ({
     url,
     signal,
-    axios
+    providerContext
   }) {
-    var _a;
     try {
-      const res = yield axios.get(url, { signal });
-      const data = (_a = res.data) == null ? void 0 : _a.results;
+      const res = yield providerContext.axios.get(url, { signal, headers: providerContext.commonHeaders });
+      const $ = providerContext.cheerio.load(res.data || "");
       const catalog2 = [];
-      data == null ? void 0 : data.map((element) => {
-        const title = element.title;
-        const link = element.id;
-        const image = element.image;
-        if (title && link && image) {
-          catalog2.push({
-            title,
-            link,
-            image
-          });
-        }
+      $(".flw-item").each((_, el) => {
+        const card = $(el);
+        const a = card.find(".film-poster-ahref[href]").first();
+        const title = card.find(".film-name").first().text().trim() || a.attr("title") || "";
+        const link = a.attr("href") || "";
+        const image = card.find("img").first().attr("src") || card.find("img").first().attr("data-src") || "";
+        if (title && link) catalog2.push({ title, link: new URL(link, url).href, image });
       });
       return catalog2;
     } catch (err) {
@@ -198,10 +193,10 @@ var init_posts = __esm({
         signal,
         providerContext
       }) {
-        const { axios } = providerContext;
-        const baseUrl = yield getBaseUrl("consumet");
-        const url = `${baseUrl + filter}?page=${page}`;
-        return posts({ url, signal, axios });
+        const baseUrl = (yield getBaseUrl("consumet").catch(() => "")) || "https://hianime.ba";
+        const url = new URL(filter || "/most-popular", `${baseUrl}/`);
+        if (page > 1) url.searchParams.set("page", String(page));
+        return posts({ url: url.href, signal, providerContext });
       });
     };
     getSearchPosts = function(_0) {
@@ -211,10 +206,8 @@ var init_posts = __esm({
         signal,
         providerContext
       }) {
-        const { axios } = providerContext;
-        const baseUrl = yield getBaseUrl("consumet");
-        const url = `${baseUrl}/anime/zoro/${searchQuery}?page=${page}`;
-        return posts({ url, signal, axios });
+        const baseUrl = (yield getBaseUrl("consumet").catch(() => "")) || "https://hianime.ba";
+        return posts({ url: `${baseUrl}/search?keyword=${encodeURIComponent(searchQuery)}&page=${page}`, signal, providerContext });
       });
     };
   }
@@ -236,61 +229,32 @@ var init_meta = __esm({
         providerContext
       }) {
         try {
-          const { axios } = providerContext;
-          const baseUrl = yield getBaseUrl("consumet");
-          const url = `${baseUrl}/anime/zoro/info?id=` + link;
-          const res = yield axios.get(url);
-          const data = res.data;
+          const baseUrl = (yield getBaseUrl("consumet").catch(() => "")) || "https://hianime.ba";
+          const url = new URL(link, `${baseUrl}/`).href;
+          const res = yield providerContext.axios.get(url, { headers: providerContext.commonHeaders });
+          const $ = providerContext.cheerio.load(res.data || "");
+          const title = $("h1").first().text().trim() || $("meta[property='og:title']").attr("content") || "Anime";
+          const image = $(".film-poster-img").first().attr("src") || $("meta[property='og:image']").attr("content") || "";
           const meta = {
-            title: data.title,
-            synopsis: data.description,
-            image: data.image,
-            tags: [
-              data == null ? void 0 : data.type,
-              (data == null ? void 0 : data.subOrDub) === "both" ? "Sub And Dub" : data == null ? void 0 : data.subOrDub
-            ],
+            title,
+            synopsis: $(".film-description,.description,.film-text").first().text().trim() || $("meta[name='description']").attr("content") || "",
+            image,
+            tags: ["Anime"],
             imdbId: "",
-            type: data.episodes.length > 0 ? "series" : "movie"
+            type: "series"
           };
           const linkList = [];
           const subLinks = [];
-          data.episodes.forEach((episode) => {
-            if (!(episode == null ? void 0 : episode.isSubbed)) {
-              return;
-            }
-            const title = "Episode " + episode.number + ((episode == null ? void 0 : episode.isFiller) ? " (Filler)" : "");
-            const link2 = episode.id + "$sub";
-            if (link2 && title) {
-              subLinks.push({
-                title,
-                link: link2
-              });
-            }
+          $(".ss-list a[href], .episodes-list a[href], a.ep-item[href]").each((_, el) => {
+            const ep = $(el).text().trim() || `Episode ${subLinks.length + 1}`;
+            const href = $(el).attr("href");
+            if (href) subLinks.push({ title: ep, link: new URL(href, url).href });
           });
           linkList.push({
             title: meta.title + " (Sub)",
             directLinks: subLinks
           });
-          if ((data == null ? void 0 : data.subOrDub) === "both") {
-            const dubLinks = [];
-            data.episodes.forEach((episode) => {
-              if (!(episode == null ? void 0 : episode.isDubbed)) {
-                return;
-              }
-              const title = "Episode " + episode.number + ((episode == null ? void 0 : episode.isFiller) ? " (Filler)" : "");
-              const link2 = episode.id + "$dub";
-              if (link2 && title) {
-                dubLinks.push({
-                  title,
-                  link: link2
-                });
-              }
-            });
-            linkList.push({
-              title: meta.title + " (Dub)",
-              directLinks: dubLinks
-            });
-          }
+          if (subLinks.length === 0) subLinks.push({ title: "Watch", link: url });
           return __spreadProps(__spreadValues({}, meta), {
             linkList
           });
@@ -319,54 +283,14 @@ var getStream;
 var init_stream = __esm({
   "providers/hiAnime/stream.ts"() {
     "use strict";
-    init_getBaseUrl();
     getStream = function(_0) {
       return __async(this, arguments, function* ({
         link: id,
         providerContext
       }) {
         try {
-          const { axios } = providerContext;
-          const baseUrl = yield getBaseUrl("consumet");
-          const servers = ["vidcloud", "vidstreaming"];
-          const url = `${baseUrl}/anime/zoro/watch?episodeId=${id}&server=`;
-          const streamLinks = [];
-          yield Promise.all(
-            servers.map((server) => __async(null, null, function* () {
-              var _a, _b;
-              try {
-                const res = yield axios.get(url + server);
-                if (res.data) {
-                  const subtitles = [];
-                  (_a = res.data) == null ? void 0 : _a.subtitles.forEach((sub) => {
-                    var _a2, _b2;
-                    if ((sub == null ? void 0 : sub.lang) === "Thumbnails") return;
-                    subtitles.push({
-                      language: ((_a2 = sub == null ? void 0 : sub.lang) == null ? void 0 : _a2.slice(0, 2)) || "Und",
-                      uri: sub == null ? void 0 : sub.url,
-                      title: (sub == null ? void 0 : sub.lang) || "Undefined",
-                      type: ((_b2 = sub == null ? void 0 : sub.url) == null ? void 0 : _b2.endsWith(".vtt")) ? "text/vtt" : "application/x-subrip"
-                    });
-                  });
-                  (_b = res.data) == null ? void 0 : _b.sources.forEach((source) => {
-                    streamLinks.push({
-                      server,
-                      link: source == null ? void 0 : source.url,
-                      type: (source == null ? void 0 : source.isM3U8) ? "m3u8" : "mp4",
-                      headers: {
-                        Referer: "https://megacloud.club/",
-                        Origin: "https://megacloud.club"
-                      },
-                      subtitles
-                    });
-                  });
-                }
-              } catch (e) {
-                console.log(e);
-              }
-            }))
-          );
-          return streamLinks;
+          const streamUrl = typeof id === "string" && /^https?:\/\//i.test(id) ? id : `https://hianime.ba/watch/${id}`;
+          return [{ server: "HiAnime", link: streamUrl, type: "iframe", headers: { Referer: "https://hianime.ba/" } }];
         } catch (err) {
           console.error(err);
           return [];

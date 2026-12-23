@@ -588,7 +588,118 @@ function parseHlsVariants(text, baseUrl) {
   }
   return [...byHeight.values()].sort((a, b) => b.height - a.height);
 }
-var YT_HEADERS, SHORTS_QUERY, isShortsQuery, DURATION, watchUrl, shortsUrl, landscapeThumb, FALLBACK_CLIENT_VERSION;
+function extractVisitorData(source) {
+  var _a, _b;
+  if (typeof source === "string") {
+    return (_a = source.match(/"visitorData"\s*:\s*"([^"]+)"/)) == null ? void 0 : _a[1];
+  }
+  const value = (_b = source == null ? void 0 : source.responseContext) == null ? void 0 : _b.visitorData;
+  return typeof value === "string" && value ? value : void 0;
+}
+function shortsSequenceParams(videoId) {
+  const bytes = [
+    10,
+    videoId.length,
+    ...videoId.split("").map((c) => c.charCodeAt(0)),
+    42,
+    2,
+    24,
+    5,
+    80,
+    25,
+    104,
+    0
+  ];
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const [a, b, c] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+    out += BASE64[a >> 2];
+    out += BASE64[(a & 3) << 4 | (b != null ? b : 0) >> 4];
+    out += b === void 0 ? "=" : BASE64[(b & 15) << 2 | (c != null ? c : 0) >> 6];
+    out += c === void 0 ? "=" : BASE64[c & 63];
+  }
+  return encodeURIComponent(out);
+}
+function parseShortsSequence(data) {
+  var _a, _b, _c, _d, _e;
+  const posts = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of Array.isArray(data == null ? void 0 : data.entries) ? data.entries : []) {
+    const reel = (_a = entry == null ? void 0 : entry.command) == null ? void 0 : _a.reelWatchEndpoint;
+    const id = reel == null ? void 0 : reel.videoId;
+    if (typeof id !== "string" || !id || seen.has(id)) continue;
+    seen.add(id);
+    const details = (_c = (_b = reel.unserializedPrefetchData) == null ? void 0 : _b.playerResponse) == null ? void 0 : _c.videoDetails;
+    posts.push(
+      buildPost({
+        id,
+        title: textOf(details == null ? void 0 : details.title) || "Short",
+        channelName: textOf(details == null ? void 0 : details.author),
+        views: (details == null ? void 0 : details.viewCount) ? formatViews(details.viewCount) : "",
+        image: pickImage(reel.thumbnail),
+        isShort: true
+      })
+    );
+  }
+  const token = (_e = (_d = data == null ? void 0 : data.continuationEndpoint) == null ? void 0 : _d.continuationCommand) == null ? void 0 : _e.token;
+  return {
+    posts,
+    continuation: typeof token === "string" && token ? token : void 0
+  };
+}
+function parsePlaylistPanel(data) {
+  var _a;
+  const posts = [];
+  const seen = /* @__PURE__ */ new Set();
+  const walk = (obj) => {
+    if (!obj || typeof obj !== "object") return;
+    const item = obj.playlistPanelVideoRenderer;
+    if (item && !seen.has(item.videoId)) {
+      const post = fromVideoRenderer(item);
+      if (post) {
+        seen.add(item.videoId);
+        posts.push(post);
+      }
+    }
+    for (const key of Object.keys(obj)) walk(obj[key]);
+  };
+  const panel = findFirst(data, "playlist");
+  walk(panel);
+  return { title: textOf((_a = panel == null ? void 0 : panel.playlist) == null ? void 0 : _a.title) || textOf(panel == null ? void 0 : panel.title), posts };
+}
+function parseCommentSorts(data) {
+  const menu = findFirst(data, "sortFilterSubMenuRenderer");
+  const items = Array.isArray(menu == null ? void 0 : menu.subMenuItems) ? menu.subMenuItems : [];
+  return items.map((item) => {
+    var _a, _b;
+    return {
+      label: textOf(item == null ? void 0 : item.title),
+      token: (_b = (_a = item == null ? void 0 : item.serviceEndpoint) == null ? void 0 : _a.continuationCommand) == null ? void 0 : _b.token
+    };
+  }).filter((item) => !!item.label && typeof item.token === "string");
+}
+function parseWatchNext(data, videoId) {
+  var _a, _b, _c;
+  const primary = findFirst(data, "videoPrimaryInfoRenderer");
+  const secondary = findFirst(data, "videoSecondaryInfoRenderer");
+  const owner = (_a = secondary == null ? void 0 : secondary.owner) == null ? void 0 : _a.videoOwnerRenderer;
+  const count = findFirst(primary == null ? void 0 : primary.viewCount, "videoViewCountRenderer");
+  const like = findFirst(primary, "likeButtonViewModel");
+  const likeTitle = (_b = findFirst(like, "buttonViewModel")) == null ? void 0 : _b.title;
+  return {
+    title: textOf(primary == null ? void 0 : primary.title),
+    channelName: textOf(owner == null ? void 0 : owner.title),
+    channelAvatar: pickImage(owner == null ? void 0 : owner.thumbnail),
+    views: textOf(count == null ? void 0 : count.shortViewCount) || textOf(count == null ? void 0 : count.viewCount),
+    publishedTime: textOf(primary == null ? void 0 : primary.relativeDateText),
+    // Hidden like counts come as the word "Like".
+    likes: /\d/.test(String(likeTitle || "")) ? String(likeTitle).trim() : "",
+    description: String(((_c = secondary == null ? void 0 : secondary.attributedDescription) == null ? void 0 : _c.content) || textOf(secondary == null ? void 0 : secondary.description) || ""),
+    commentsToken: extractCommentsToken(data),
+    related: collectVideos(data, "videos").filter((v) => v.videoId !== videoId)
+  };
+}
+var YT_HEADERS, SHORTS_QUERY, isShortsQuery, DURATION, watchUrl, shortsUrl, landscapeThumb, FALLBACK_CLIENT_VERSION, BASE64;
 var init_parse = __esm({
   "providers/youtube/parse.ts"() {
     "use strict";
@@ -603,15 +714,22 @@ var init_parse = __esm({
     shortsUrl = (id) => `https://www.youtube.com/shorts/${id}`;
     landscapeThumb = (id) => `https://i.ytimg.com/vi/${id}/hq720.jpg`;
     FALLBACK_CLIENT_VERSION = "2.20260101.00.00";
+    BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   }
 });
 
 // providers/youtube/posts.ts
 var posts_exports = {};
 __export(posts_exports, {
+  getLive: () => getLive,
+  getMix: () => getMix,
   getPosts: () => getPosts,
+  getRelated: () => getRelated,
+  getSearch: () => getSearch,
   getSearchPosts: () => getSearchPosts,
-  getSuggestions: () => getSuggestions
+  getShortsFeed: () => getShortsFeed,
+  getSuggestions: () => getSuggestions,
+  getWatch: () => getWatch
 });
 function readToken(ctx, query, page) {
   return __async(this, null, function* () {
@@ -643,13 +761,68 @@ function writeToken(ctx, query, page, token) {
     }
   });
 }
+function splitFilter(query) {
+  const match = (query || "").match(/^(.*?)\s*\{sp:([^}]+)\}\s*$/);
+  return match ? { text: match[1], sp: match[2] } : { text: query, sp: "" };
+}
+function rememberVisitor(ctx, visitor) {
+  return __async(this, null, function* () {
+    var _a, _b;
+    if (!visitor) return;
+    try {
+      if (!(yield (_a = ctx.kvStore) == null ? void 0 : _a.get("youtube_visitor_data"))) {
+        yield (_b = ctx.kvStore) == null ? void 0 : _b.set("youtube_visitor_data", visitor);
+      }
+    } catch (e) {
+    }
+  });
+}
+function innertube(ctx, endpoint, body, signal) {
+  return __async(this, null, function* () {
+    var _a;
+    let visitorData;
+    try {
+      visitorData = (yield (_a = ctx.kvStore) == null ? void 0 : _a.get("youtube_visitor_data")) || void 0;
+    } catch (e) {
+    }
+    const res = yield ctx.axios.post(
+      `https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`,
+      __spreadValues({
+        context: {
+          client: {
+            clientName: "WEB",
+            clientVersion: innertubeConfig.clientVersion,
+            hl: "en",
+            gl: "IN",
+            visitorData
+          }
+        }
+      }, body),
+      {
+        headers: __spreadProps(__spreadValues(__spreadProps(__spreadValues({}, YT_HEADERS), {
+          "Content-Type": "application/json",
+          "X-YouTube-Client-Name": "1",
+          "X-YouTube-Client-Version": innertubeConfig.clientVersion
+        }), visitorData ? { "X-Goog-Visitor-Id": visitorData } : {}), {
+          Origin: "https://www.youtube.com"
+        }),
+        timeout: 8e3,
+        signal
+      }
+    );
+    yield rememberVisitor(ctx, extractVisitorData(res.data));
+    return res.data;
+  });
+}
 function fetchFirstPage(ctx, query, mode) {
   return __async(this, null, function* () {
+    const { text, sp } = splitFilter(query);
     const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-      query
-    )}`;
+      text
+    )}${sp ? `&sp=${encodeURIComponent(sp)}` : ""}`;
     const res = yield ctx.axios.get(url, { headers: YT_HEADERS });
     innertubeConfig = extractInnertubeConfig(res.data);
+    yield rememberVisitor(ctx, extractVisitorData(res.data));
     const data = parseInitialData(res.data);
     if (!data) return [];
     yield writeToken(ctx, query, 2, extractContinuationToken(data));
@@ -712,7 +885,7 @@ function fetchPage(ctx, query, page) {
     }
   });
 }
-var TOKEN_TTL_MS, memoryTokens, innertubeConfig, tokenKey, getPosts, getSearchPosts, getSuggestions;
+var TOKEN_TTL_MS, memoryTokens, innertubeConfig, tokenKey, getShortsFeed, getRelated, getWatch, getSearch, getLive, getMix, getPosts, getSearchPosts, getSuggestions;
 var init_posts = __esm({
   "providers/youtube/posts.ts"() {
     "use strict";
@@ -721,6 +894,96 @@ var init_posts = __esm({
     memoryTokens = /* @__PURE__ */ new Map();
     innertubeConfig = { clientVersion: FALLBACK_CLIENT_VERSION };
     tokenKey = (query, page) => `yt:cont:${query}:${page}`;
+    getShortsFeed = function(_0) {
+      return __async(this, arguments, function* ({
+        videoId,
+        continuation,
+        signal,
+        providerContext
+      }) {
+        if (!videoId && !continuation) return { posts: [] };
+        const data = yield innertube(
+          providerContext,
+          "reel/reel_watch_sequence",
+          continuation ? { continuation } : { sequenceParams: shortsSequenceParams(videoId) },
+          signal
+        );
+        return parseShortsSequence(data);
+      });
+    };
+    getRelated = function(_0) {
+      return __async(this, arguments, function* ({
+        videoId,
+        signal,
+        providerContext
+      }) {
+        const data = yield innertube(providerContext, "next", { videoId }, signal);
+        return collectVideos(data, "videos").filter((v) => v.videoId !== videoId);
+      });
+    };
+    getWatch = function(_0) {
+      return __async(this, arguments, function* ({
+        videoId,
+        signal,
+        providerContext
+      }) {
+        const data = yield innertube(providerContext, "next", { videoId }, signal);
+        return parseWatchNext(data, videoId);
+      });
+    };
+    getSearch = function(_0) {
+      return __async(this, arguments, function* ({
+        query,
+        continuation,
+        signal,
+        providerContext
+      }) {
+        const { text, sp } = splitFilter(query || "");
+        const data = yield innertube(
+          providerContext,
+          "search",
+          continuation ? { continuation } : __spreadValues({ query: text }, sp ? { params: sp } : {}),
+          signal
+        );
+        return {
+          videos: collectVideos(data, "videos").filter((v) => !v.isShort),
+          shorts: collectVideos(data, "shorts"),
+          continuation: extractContinuationToken(data)
+        };
+      });
+    };
+    getLive = function(_0) {
+      return __async(this, arguments, function* ({
+        channelId,
+        signal,
+        providerContext
+      }) {
+        var _a, _b;
+        const data = yield innertube(
+          providerContext,
+          "navigation/resolve_url",
+          { url: `https://www.youtube.com/channel/${channelId}/live` },
+          signal
+        );
+        const videoId = (_b = (_a = data == null ? void 0 : data.endpoint) == null ? void 0 : _a.watchEndpoint) == null ? void 0 : _b.videoId;
+        return { videoId: typeof videoId === "string" ? videoId : void 0 };
+      });
+    };
+    getMix = function(_0) {
+      return __async(this, arguments, function* ({
+        videoId,
+        signal,
+        providerContext
+      }) {
+        const data = yield innertube(
+          providerContext,
+          "next",
+          { videoId, playlistId: `RD${videoId}` },
+          signal
+        );
+        return parsePlaylistPanel(data);
+      });
+    };
     getPosts = function(_0) {
       return __async(this, arguments, function* ({
         filter,
@@ -797,7 +1060,9 @@ var init_meta = __esm({
         const isShort = /\/shorts\//i.test(link);
         try {
           const res = yield axios.get(watchUrl2, { headers: YT_HEADERS });
-          const $ = cheerio.load(res.data);
+          const html = String(res.data);
+          const headEnd = html.indexOf("</head>");
+          const $ = cheerio.load(headEnd > 0 ? html.slice(0, headEnd) : html);
           let title = $('meta[name="title"]').attr("content") || $('meta[property="og:title"]').attr("content") || $("title").text().replace(/ - YouTube$/, "").trim();
           let synopsis = $('meta[name="description"]').attr("content") || $('meta[property="og:description"]').attr("content") || "";
           let channel = $('link[itemprop="name"]').attr("content") || $('span[itemprop="author"] link[itemprop="name"]').attr("content") || "";
@@ -1009,7 +1274,8 @@ var init_meta = __esm({
           return {
             comments: parsed.comments,
             count: parsed.count,
-            continuation: parsed.continuation
+            continuation: parsed.continuation,
+            sorts: parseCommentSorts(res.data)
           };
         } catch (err) {
           console.error("YouTube getComments error:", err);
@@ -1029,11 +1295,11 @@ function extractVideoId2(link) {
   const match = link.match(/(?:v=|\/watch\?v=|\/embed\/|\/v\/|youtu\.be\/|\/shorts\/)([a-zA-Z0-9_-]{11})/i) || link.match(/([a-zA-Z0-9_-]{11})/);
   return match ? match[1] : link;
 }
-function getVisitorData(axios, kvStore) {
+function getVisitorData(axios, kvStore, renew = false) {
   return __async(this, null, function* () {
     const fallback = "CgtSdHczNXdoNzhqQSiYoJ7WBjIKCgJJThIEGgAgZGLfAgrcAjIyLllUPUpQRHNlLWd6ZzYwc3FRN2JRSGNlMzdJWHFlelQxLUZMd00yR3M5X1gxZUd4RWtRdUxyakphLS1iaU1LMk9fcU83MHl4cExXcFRKd3p2ckcxcGMyU0RBS3FmYXVPOGpnd1dpWUtUdU5rQ1pZZzFZeHh3UkFnRXYtNE9YR1gtaWhvd2RvblQ3dENIV0NmdDgtZU9Ibi04M2QtUlBoZlhoZGpyNjE4YlFGY0VWVU5UanJBZ2g0cVFCRXJWbktnQm4tV1Eydm1CNE5qTl9FajBQVV9TaFlsYkxEOGY3WFJaUGVNRnIzTzhoejEyMDJQQlJpRUwyX1gtV2N0WG1YRmFvLVYyZXRpTWJDSUZLaU9jNEZUTU1lSktrWVBKV1A0WlV5eFZYeTNPZUlFMS1XeXpaa1Y3T1dVVDE5SllHcTNSN0NFcE5HNTNFZElmcW9UVDdMYjV2N09mdw==";
     try {
-      const cached = yield kvStore == null ? void 0 : kvStore.get("youtube_visitor_data");
+      const cached = renew ? null : yield kvStore == null ? void 0 : kvStore.get("youtube_visitor_data");
       if (cached) return cached;
       const res = yield axios.get("https://www.youtube.com", {
         headers: {
@@ -1070,90 +1336,95 @@ function extractCaptions(data) {
   }
   return subtitles;
 }
+function askPlayer(axios, client, videoId, visitorData, signal) {
+  const vision = client === "VISIONOS";
+  return axios.post(
+    PLAYER_URL,
+    {
+      videoId,
+      racyCheckOk: true,
+      contentCheckOk: true,
+      playbackContext: {
+        contentPlaybackContext: { signatureTimestamp: 20731 }
+      },
+      context: {
+        client: vision ? {
+          hl: "en",
+          gl: "US",
+          visitorData,
+          clientName: "VISIONOS",
+          clientVersion: "1.02",
+          osName: "visionOS",
+          osVersion: "26.5.23O471",
+          platform: "MOBILE",
+          deviceMake: "Apple",
+          deviceModel: "RealityDevice17,1"
+        } : {
+          hl: "en",
+          gl: "US",
+          visitorData,
+          clientName: "ANDROID_VR",
+          clientVersion: "1.60.19",
+          deviceMake: "Oculus",
+          deviceModel: "Quest 3",
+          platform: "MOBILE"
+        }
+      }
+    },
+    {
+      headers: vision ? {
+        "Content-Type": "application/json",
+        "X-YouTube-Client-Name": "101",
+        "X-YouTube-Client-Version": "1.02",
+        "X-Goog-Visitor-Id": visitorData,
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        Origin: "https://www.youtube.com",
+        Referer: `https://www.youtube.com/watch?v=${videoId}`
+      } : {
+        "Content-Type": "application/json",
+        // Without a visitor id YouTube often answers "confirm you're
+        // not a bot" instead of the streams.
+        "X-Goog-Visitor-Id": visitorData,
+        "User-Agent": "Mozilla/5.0 (Linux; Android 12; Quest 3) AppleWebKit/537.36"
+      },
+      timeout: 5e3,
+      signal
+    }
+  ).then((res) => {
+    var _a;
+    return (_a = res == null ? void 0 : res.data) != null ? _a : null;
+  }).catch(() => null);
+}
+function askPlayers(axios, videoId, visitorData, fast, signal) {
+  return __async(this, null, function* () {
+    const vision = askPlayer(axios, "VISIONOS", videoId, visitorData, signal);
+    if (fast) {
+      const data = yield vision;
+      if (isPlayable(data)) return [data, null];
+      return [data, yield askPlayer(axios, "ANDROID_VR", videoId, visitorData, signal)];
+    }
+    return Promise.all([
+      vision,
+      askPlayer(axios, "ANDROID_VR", videoId, visitorData, signal)
+    ]);
+  });
+}
 function fetchFromInnerTube(axios, kvStore, videoId, signal, fast = false) {
   return __async(this, null, function* () {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     const streams = [];
     let subtitles = [];
     const visitorData = yield getVisitorData(axios, kvStore);
     try {
-      const [visionRes, vrRes] = yield Promise.allSettled([
-        axios.post(
-          "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json",
-          {
-            videoId,
-            racyCheckOk: true,
-            contentCheckOk: true,
-            playbackContext: {
-              contentPlaybackContext: {
-                signatureTimestamp: 20731
-              }
-            },
-            context: {
-              client: {
-                hl: "en",
-                gl: "US",
-                visitorData,
-                clientName: "VISIONOS",
-                clientVersion: "1.02",
-                osName: "visionOS",
-                osVersion: "26.5.23O471",
-                platform: "MOBILE",
-                deviceMake: "Apple",
-                deviceModel: "RealityDevice17,1"
-              }
-            }
-          },
-          {
-            headers: {
-              "Content-Type": "application/json",
-              "X-YouTube-Client-Name": "101",
-              "X-YouTube-Client-Version": "1.02",
-              "X-Goog-Visitor-Id": visitorData,
-              "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-              Origin: "https://www.youtube.com",
-              Referer: `https://www.youtube.com/watch?v=${videoId}`
-            },
-            timeout: 5e3,
-            signal
-          }
-        ),
-        axios.post(
-          "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json",
-          {
-            videoId,
-            racyCheckOk: true,
-            contentCheckOk: true,
-            playbackContext: {
-              contentPlaybackContext: {
-                signatureTimestamp: 20731
-              }
-            },
-            context: {
-              client: {
-                clientName: "ANDROID_VR",
-                clientVersion: "1.60.19",
-                deviceMake: "Oculus",
-                deviceModel: "Quest 3",
-                platform: "MOBILE",
-                hl: "en",
-                gl: "US"
-              }
-            }
-          },
-          {
-            headers: {
-              "Content-Type": "application/json",
-              "User-Agent": "Mozilla/5.0 (Linux; Android 12; Quest 3) AppleWebKit/537.36"
-            },
-            timeout: 5e3,
-            signal
-          }
-        )
-      ]);
-      const vData = visionRes.status === "fulfilled" ? (_a = visionRes.value) == null ? void 0 : _a.data : null;
-      const vrData = vrRes.status === "fulfilled" ? (_b = vrRes.value) == null ? void 0 : _b.data : null;
-      const masterUrl = (_c = vData == null ? void 0 : vData.streamingData) == null ? void 0 : _c.hlsManifestUrl;
+      let [vData, vrData] = yield askPlayers(axios, videoId, visitorData, fast, signal);
+      if (!isPlayable(vData) && !isPlayable(vrData) && [vData, vrData].some((d) => {
+        var _a2;
+        return ((_a2 = d == null ? void 0 : d.playabilityStatus) == null ? void 0 : _a2.status) === "LOGIN_REQUIRED";
+      })) {
+        const renewed = yield getVisitorData(axios, kvStore, true);
+        [vData, vrData] = yield askPlayers(axios, videoId, renewed, fast, signal);
+      }
+      const masterUrl = (_a = vData == null ? void 0 : vData.streamingData) == null ? void 0 : _a.hlsManifestUrl;
       if (masterUrl) {
         streams.push({
           server: "YouTube HLS (Auto)",
@@ -1181,7 +1452,7 @@ function fetchFromInnerTube(axios, kvStore, videoId, signal, fast = false) {
         } catch (e) {
         }
       }
-      const formats = ((_d = vrData == null ? void 0 : vrData.streamingData) == null ? void 0 : _d.formats) || [];
+      const formats = ((_b = vrData == null ? void 0 : vrData.streamingData) == null ? void 0 : _b.formats) || [];
       for (const f of formats) {
         if (f.url) {
           const qualityLabel = f.qualityLabel || "360p";
@@ -1196,15 +1467,16 @@ function fetchFromInnerTube(axios, kvStore, videoId, signal, fast = false) {
       }
       const vrUa = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
       const adaptive = [
-        ...((_e = vrData == null ? void 0 : vrData.streamingData) == null ? void 0 : _e.adaptiveFormats) || [],
-        ...((_f = vData == null ? void 0 : vData.streamingData) == null ? void 0 : _f.adaptiveFormats) || []
+        ...((_c = vrData == null ? void 0 : vrData.streamingData) == null ? void 0 : _c.adaptiveFormats) || [],
+        ...((_d = vData == null ? void 0 : vData.streamingData) == null ? void 0 : _d.adaptiveFormats) || []
       ];
       const seenItag = /* @__PURE__ */ new Set();
       for (const f of adaptive) {
         const mime = String((f == null ? void 0 : f.mimeType) || "");
         if (!(f == null ? void 0 : f.url) || !/^(video|audio)\/mp4/.test(mime) || seenItag.has(f.itag)) continue;
+        if (f.isDrc || !isMainAudio(f)) continue;
         seenItag.add(f.itag);
-        const codec = (((_g = mime.match(/codecs="([^"]+)"/)) == null ? void 0 : _g[1]) || "").split(".")[0];
+        const codec = (((_e = mime.match(/codecs="([^"]+)"/)) == null ? void 0 : _e[1]) || "").split(".")[0];
         const size = Number(f.contentLength) || void 0;
         const bitrate = Math.round((Number(f.averageBitrate || f.bitrate) || 0) / 1e3);
         if (mime.startsWith("video/") && f.height) {
@@ -1235,7 +1507,50 @@ function fetchFromInnerTube(axios, kvStore, videoId, signal, fast = false) {
           });
         }
       }
-      subtitles = extractCaptions(vData) || extractCaptions(vrData) || [];
+      if (fast) {
+        const source = ((_g = (_f = vData == null ? void 0 : vData.streamingData) == null ? void 0 : _f.adaptiveFormats) == null ? void 0 : _g.some(isIndexed)) ? vData : vrData;
+        const seconds = Number((_h = source == null ? void 0 : source.videoDetails) == null ? void 0 : _h.lengthSeconds) || 0;
+        for (const f of ((_i = source == null ? void 0 : source.streamingData) == null ? void 0 : _i.adaptiveFormats) || []) {
+          const mime = String((f == null ? void 0 : f.mimeType) || "");
+          const match = mime.match(/^((?:video|audio)\/(?:mp4|webm)); codecs="([^"]+)"/);
+          if (!match || !isIndexed(f) || !isMainAudio(f)) continue;
+          streams.push({
+            server: "YouTube DASH",
+            link: f.url,
+            type: "mp4",
+            quality: f.height ? String(f.height) : "audio",
+            tag: "DASH part",
+            kind: "dash",
+            dash: {
+              itag: f.itag,
+              mime: match[1],
+              codecs: match[2],
+              bitrate: Number(f.bitrate) || 0,
+              width: f.width,
+              height: f.height,
+              fps: f.fps,
+              label: parseInt(f.qualityLabel, 10) || f.height,
+              sampleRate: Number(f.audioSampleRate) || void 0,
+              channels: f.audioChannels,
+              init: [Number(f.initRange.start) || 0, Number(f.initRange.end)],
+              index: [Number(f.indexRange.start) || 0, Number(f.indexRange.end)],
+              duration: Number(f.approxDurationMs) / 1e3 || seconds
+            }
+          });
+        }
+      }
+      const details = (vData == null ? void 0 : vData.videoDetails) || (vrData == null ? void 0 : vrData.videoDetails);
+      if (fast && details && streams[0]) {
+        streams[0].info = {
+          title: details.title || "",
+          channelName: details.author || "",
+          views: details.viewCount ? formatViews(details.viewCount) : "",
+          description: details.shortDescription || "",
+          duration: Number(details.lengthSeconds) || 0
+        };
+      }
+      subtitles = extractCaptions(vData);
+      if (subtitles.length === 0) subtitles = extractCaptions(vrData);
     } catch (e) {
     }
     return { streams, subtitles };
@@ -1266,11 +1581,21 @@ function sortStreams(streams, preferredQuality, isDownload) {
     return heightOf(b) - heightOf(a);
   });
 }
-var isMaster, isVariant, isVideoOnly, heightOf, getStream;
+var PLAYER_URL, isPlayable, isIndexed, isMainAudio, isMaster, isVariant, isVideoOnly, heightOf, getStream;
 var init_stream = __esm({
   "providers/youtube/stream.ts"() {
     "use strict";
     init_parse();
+    PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json";
+    isPlayable = (data) => {
+      var _a, _b, _c, _d, _e;
+      return !!((_a = data == null ? void 0 : data.streamingData) == null ? void 0 : _a.hlsManifestUrl) || !!((_c = (_b = data == null ? void 0 : data.streamingData) == null ? void 0 : _b.adaptiveFormats) == null ? void 0 : _c.some((f) => f == null ? void 0 : f.url)) || !!((_e = (_d = data == null ? void 0 : data.streamingData) == null ? void 0 : _d.formats) == null ? void 0 : _e.some((f) => f == null ? void 0 : f.url));
+    };
+    isIndexed = (f) => {
+      var _a, _b;
+      return !!(f == null ? void 0 : f.url) && !!((_a = f.initRange) == null ? void 0 : _a.end) && !!((_b = f.indexRange) == null ? void 0 : _b.end) && !f.isDrc;
+    };
+    isMainAudio = (f) => !(f == null ? void 0 : f.audioTrack) || f.audioTrack.audioIsDefault !== false;
     isMaster = (s) => s.quality === "auto";
     isVariant = (s) => {
       var _a;
@@ -1306,8 +1631,9 @@ var init_stream = __esm({
         const seenUrls = /* @__PURE__ */ new Set();
         const uniqueStreams = [];
         for (const s of streams) {
-          if (!seenUrls.has(s.link)) {
-            seenUrls.add(s.link);
+          const key = `${s.kind === "dash" ? "dash:" : ""}${s.link}`;
+          if (!seenUrls.has(key)) {
+            seenUrls.add(key);
             uniqueStreams.push(s);
           }
         }

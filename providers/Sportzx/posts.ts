@@ -1,0 +1,1 @@
+import { makePosts, makeSearch } from "../liveM3u"; const source={name:"SportzX",url:"https://rc.sxcce.dpdns.org/url/sportzx",fallback:["https://sportzx.live"]}; export const getPosts=makePosts(source); export const getSearchPosts=makeSearch(source);

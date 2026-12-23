@@ -9,63 +9,32 @@ export const getMeta = async function ({
   providerContext: ProviderContext;
 }): Promise<Info> {
   try {
-    const { axios } = providerContext;
-    const baseUrl = await getBaseUrl("consumet");
-    const url = `${baseUrl}/anime/zoro/info?id=` + link;
-    const res = await axios.get(url);
-    const data = res.data;
+    const baseUrl = (await getBaseUrl("consumet").catch(() => "")) || "https://hianime.ba";
+    const url = new URL(link, `${baseUrl}/`).href;
+    const res = await providerContext.axios.get(url, { headers: providerContext.commonHeaders });
+    const $ = providerContext.cheerio.load(res.data || "");
+    const title = $("h1").first().text().trim() || $("meta[property='og:title']").attr("content") || "Anime";
+    const image = $(".film-poster-img").first().attr("src") || $("meta[property='og:image']").attr("content") || "";
     const meta = {
-      title: data.title,
-      synopsis: data.description,
-      image: data.image,
-      tags: [
-        data?.type,
-        data?.subOrDub === "both" ? "Sub And Dub" : data?.subOrDub,
-      ],
+      title,
+      synopsis: $(".film-description,.description,.film-text").first().text().trim() || $("meta[name='description']").attr("content") || "",
+      image,
+      tags: ["Anime"],
       imdbId: "",
-      type: data.episodes.length > 0 ? "series" : "movie",
+      type: "series",
     };
     const linkList: Link[] = [];
     const subLinks: Link["directLinks"] = [];
-    data.episodes.forEach((episode: any) => {
-      if (!episode?.isSubbed) {
-        return;
-      }
-      const title =
-        "Episode " + episode.number + (episode?.isFiller ? " (Filler)" : "");
-      const link = episode.id + "$sub";
-      if (link && title) {
-        subLinks.push({
-          title,
-          link,
-        });
-      }
+    $(".ss-list a[href], .episodes-list a[href], a.ep-item[href]").each((_, el) => {
+      const ep = $(el).text().trim() || `Episode ${subLinks.length + 1}`;
+      const href = $(el).attr("href");
+      if (href) subLinks.push({ title: ep, link: new URL(href, url).href });
     });
     linkList.push({
       title: meta.title + " (Sub)",
       directLinks: subLinks,
     });
-    if (data?.subOrDub === "both") {
-      const dubLinks: Link["directLinks"] = [];
-      data.episodes.forEach((episode: any) => {
-        if (!episode?.isDubbed) {
-          return;
-        }
-        const title =
-          "Episode " + episode.number + (episode?.isFiller ? " (Filler)" : "");
-        const link = episode.id + "$dub";
-        if (link && title) {
-          dubLinks.push({
-            title,
-            link,
-          });
-        }
-      });
-      linkList.push({
-        title: meta.title + " (Dub)",
-        directLinks: dubLinks,
-      });
-    }
+    if (subLinks.length === 0) subLinks.push({ title: "Watch", link: url });
     return {
       ...meta,
       linkList: linkList,

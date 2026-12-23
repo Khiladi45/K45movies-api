@@ -1,0 +1,1 @@
+import { makePosts, makeSearch } from "../liveM3u"; const source={name:"PlayZTV",url:"https://rc.sxcce.dpdns.org/url/playz",fallback:["https://playztv2828.store"]}; export const getPosts=makePosts(source); export const getSearchPosts=makeSearch(source);

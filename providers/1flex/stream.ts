@@ -5,7 +5,8 @@ import { extractMovyStreams } from "../extractors/movy";
 import { extractVidstuckStreams } from "../extractors/vidstuck";
 
 const CORE_BASE = "https://core.vidzee.wtf";
-const DB_BASE = "https://db.1flex.org";
+const TMDB_BASE = "https://api.themoviedb.org/3";
+const TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
 
 interface StreamRequestParams {
   id: string;
@@ -114,15 +115,11 @@ export const getStream = async function ({
   const metaPromise = (async () => {
     if (tmdbId && (!title || !year || !imdbId)) {
       try {
-        const metaUrl = `${DB_BASE}/${isMovie ? "movie" : "tv"}/${tmdbId}`;
+        const metaUrl = `${TMDB_BASE}/${isMovie ? "movie" : "tv"}/${tmdbId}`;
         const res = await axios.get(metaUrl, {
           signal,
           timeout: 2000,
-          headers: {
-            ...providerContext.commonHeaders,
-            Referer: "https://www.1flex.org/",
-            Origin: "https://www.1flex.org",
-          },
+          params: { api_key: TMDB_KEY },
         });
         const d = res.data;
         if (d) {

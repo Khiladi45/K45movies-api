@@ -1,6 +1,16 @@
 import { Post, ProviderContext } from "../types";
 
-const DB_BASE = "https://db.1flex.org";
+const TMDB_BASE = "https://api.themoviedb.org/3";
+const TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
+const SITE_BASE = "https://1flextv.org";
+
+async function tmdb(axios: any, path: string, params: Record<string, any>, signal?: AbortSignal) {
+  const response = await axios.get(`${TMDB_BASE}${path}`, {
+    signal,
+    params: { api_key: TMDB_KEY, language: "en-US", ...params },
+  });
+  return response.data || {};
+}
 
 export const getPosts = async function ({
   filter,
@@ -22,17 +32,9 @@ export const getPosts = async function ({
       ? filter
       : `/${filter}`
     : "/discover/movie?sort_by=popularity.desc&vote_count.gte=500";
-  const url = `${DB_BASE}${cleanFilter}${cleanFilter.includes("?") ? "&" : "?"}page=${page}`;
-  const response = await axios.get(url, {
-    signal,
-    headers: {
-      ...providerContext.commonHeaders,
-      Referer: "https://www.1flex.org/",
-      Origin: "https://www.1flex.org",
-    },
-  });
-
-  const results: any[] = response.data?.results || [];
+  const results: any[] = cleanFilter.includes("tv")
+    ? (await tmdb(axios, "/trending/tv/week", { page }, signal)).results || []
+    : (await tmdb(axios, "/trending/all/week", { page }, signal)).results || [];
   return results
     .filter((item) => {
       const hasPoster = Boolean(item.poster_path);
@@ -52,7 +54,7 @@ export const getPosts = async function ({
 
       return {
         title,
-        link: `https://www.1flex.org/play?id=${item.id}&type=${mediaType}`,
+        link: `${SITE_BASE}/play?id=${item.id}&type=${mediaType}`,
         image,
         tag: mediaType.toUpperCase(),
         cornerTag: item.vote_average
@@ -77,17 +79,7 @@ export const getSearchPosts = async function ({
 }): Promise<Post[]> {
   const { axios } = providerContext;
 
-  const url = `${DB_BASE}/search/multi?query=${encodeURIComponent(searchQuery)}&page=${page}`;
-  const response = await axios.get(url, {
-    signal,
-    headers: {
-      ...providerContext.commonHeaders,
-      Referer: "https://www.1flex.org/",
-      Origin: "https://www.1flex.org",
-    },
-  });
-
-  const results: any[] = response.data?.results || [];
+  const results: any[] = (await tmdb(axios, "/search/multi", { query: searchQuery, page, include_adult: false }, signal)).results || [];
   return results
     .filter((item) => item.media_type === "movie" || item.media_type === "tv")
     .map((item) => {
@@ -100,7 +92,7 @@ export const getSearchPosts = async function ({
 
       return {
         title,
-        link: `https://www.1flex.org/play?id=${item.id}&type=${mediaType}`,
+        link: `${SITE_BASE}/play?id=${item.id}&type=${mediaType}`,
         image,
         tag: mediaType.toUpperCase(),
         cornerTag: item.vote_average

@@ -715,3 +715,144 @@ export function parseHlsVariants(text: string, baseUrl: string): HlsVariant[] {
 
   return [...byHeight.values()].sort((a, b) => b.height - a.height);
 }
+
+// ---------------------------------------------------------------------------
+// Recommendations: Shorts sequence, related videos, mixes
+// ---------------------------------------------------------------------------
+
+/** The visitor id YouTube put in a page or an API response. */
+export function extractVisitorData(source: any): string | undefined {
+  if (typeof source === "string") {
+    return source.match(/"visitorData"\s*:\s*"([^"]+)"/)?.[1];
+  }
+  const value = source?.responseContext?.visitorData;
+  return typeof value === "string" && value ? value : undefined;
+}
+
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/**
+ * The "what to show after this Short" request, as YouTube's own web player
+ * encodes it: field 1 = the Short's id, the rest are fixed player settings.
+ */
+export function shortsSequenceParams(videoId: string): string {
+  const bytes = [
+    0x0a,
+    videoId.length,
+    ...videoId.split("").map((c) => c.charCodeAt(0)),
+    0x2a, 2, 0x18, 5,
+    0x50, 0x19,
+    0x68, 0,
+  ];
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const [a, b, c] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+    out += BASE64[a >> 2];
+    out += BASE64[((a & 3) << 4) | ((b ?? 0) >> 4)];
+    out += b === undefined ? "=" : BASE64[((b & 15) << 2) | ((c ?? 0) >> 6)];
+    out += c === undefined ? "=" : BASE64[c & 63];
+  }
+  return encodeURIComponent(out);
+}
+
+/** Shorts of a reel_watch_sequence reply, and the token for the next ones. */
+export function parseShortsSequence(data: any): {
+  posts: Post[];
+  continuation?: string;
+} {
+  const posts: Post[] = [];
+  const seen = new Set<string>();
+  for (const entry of Array.isArray(data?.entries) ? data.entries : []) {
+    const reel = entry?.command?.reelWatchEndpoint;
+    const id = reel?.videoId;
+    if (typeof id !== "string" || !id || seen.has(id)) continue;
+    seen.add(id);
+    // Only the first entries carry their details; the app loads the rest.
+    const details =
+      reel.unserializedPrefetchData?.playerResponse?.videoDetails;
+    posts.push(
+      buildPost({
+        id,
+        title: textOf(details?.title) || "Short",
+        channelName: textOf(details?.author),
+        views: details?.viewCount ? formatViews(details.viewCount) : "",
+        image: pickImage(reel.thumbnail),
+        isShort: true,
+      }),
+    );
+  }
+  const token =
+    data?.continuationEndpoint?.continuationCommand?.token;
+  return {
+    posts,
+    continuation: typeof token === "string" && token ? token : undefined,
+  };
+}
+
+/** Videos of a playlist or mix shown beside the player. */
+export function parsePlaylistPanel(data: any): { title: string; posts: Post[] } {
+  const posts: Post[] = [];
+  const seen = new Set<string>();
+  const walk = (obj: any) => {
+    if (!obj || typeof obj !== "object") return;
+    const item = obj.playlistPanelVideoRenderer;
+    if (item && !seen.has(item.videoId)) {
+      const post = fromVideoRenderer(item);
+      if (post) {
+        seen.add(item.videoId);
+        posts.push(post);
+      }
+    }
+    for (const key of Object.keys(obj)) walk(obj[key]);
+  };
+  const panel = findFirst(data, "playlist");
+  walk(panel);
+  return { title: textOf(panel?.playlist?.title) || textOf(panel?.title), posts };
+}
+
+/** "Top" / "Newest" of the comments header, with the token that loads each. */
+export function parseCommentSorts(data: any): { label: string; token: string }[] {
+  const menu = findFirst(data, "sortFilterSubMenuRenderer");
+  const items: any[] = Array.isArray(menu?.subMenuItems) ? menu.subMenuItems : [];
+  return items
+    .map((item) => ({
+      label: textOf(item?.title),
+      token: item?.serviceEndpoint?.continuationCommand?.token,
+    }))
+    .filter((item) => !!item.label && typeof item.token === "string");
+}
+
+export type WatchDetails = {
+  title: string;
+  channelName: string;
+  channelAvatar: string;
+  views: string;
+  publishedTime: string;
+  likes: string;
+  description: string;
+  /** Loads the first page of comments. */
+  commentsToken?: string;
+  related: Post[];
+};
+
+/** Everything around the player, from the JSON answer of `next`. */
+export function parseWatchNext(data: any, videoId: string): WatchDetails {
+  const primary = findFirst(data, "videoPrimaryInfoRenderer");
+  const secondary = findFirst(data, "videoSecondaryInfoRenderer");
+  const owner = secondary?.owner?.videoOwnerRenderer;
+  const count = findFirst(primary?.viewCount, "videoViewCountRenderer");
+  const like = findFirst(primary, "likeButtonViewModel");
+  const likeTitle = findFirst(like, "buttonViewModel")?.title;
+  return {
+    title: textOf(primary?.title),
+    channelName: textOf(owner?.title),
+    channelAvatar: pickImage(owner?.thumbnail),
+    views: textOf(count?.shortViewCount) || textOf(count?.viewCount),
+    publishedTime: textOf(primary?.relativeDateText),
+    // Hidden like counts come as the word "Like".
+    likes: /\d/.test(String(likeTitle || "")) ? String(likeTitle).trim() : "",
+    description: String(secondary?.attributedDescription?.content || textOf(secondary?.description) || ""),
+    commentsToken: extractCommentsToken(data),
+    related: collectVideos(data, "videos").filter((v) => v.videoId !== videoId),
+  };
+}

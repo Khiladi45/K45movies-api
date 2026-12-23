@@ -13,10 +13,10 @@ export const getPosts = async function ({
   signal: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
-  const { axios } = providerContext;
-  const baseUrl = await getBaseUrl("consumet");
-  const url = `${baseUrl + filter}?page=${page}`;
-  return posts({ url, signal, axios });
+  const baseUrl = (await getBaseUrl("consumet").catch(() => "")) || "https://hianime.ba";
+  const url = new URL(filter || "/most-popular", `${baseUrl}/`);
+  if (page > 1) url.searchParams.set("page", String(page));
+  return posts({ url: url.href, signal, providerContext });
 };
 
 export const getSearchPosts = async function ({
@@ -31,36 +31,30 @@ export const getSearchPosts = async function ({
   signal: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
-  const { axios } = providerContext;
-  const baseUrl = await getBaseUrl("consumet");
-  const url = `${baseUrl}/anime/zoro/${searchQuery}?page=${page}`;
-  return posts({ url, signal, axios });
+  const baseUrl = (await getBaseUrl("consumet").catch(() => "")) || "https://hianime.ba";
+  return posts({ url: `${baseUrl}/search?keyword=${encodeURIComponent(searchQuery)}&page=${page}`, signal, providerContext });
 };
 
 async function posts({
   url,
   signal,
-  axios,
+  providerContext,
 }: {
   url: string;
   signal: AbortSignal;
-  axios: ProviderContext["axios"];
+  providerContext: ProviderContext;
 }): Promise<Post[]> {
   try {
-    const res = await axios.get(url, { signal });
-    const data = res.data?.results;
+    const res = await providerContext.axios.get(url, { signal, headers: providerContext.commonHeaders });
+    const $ = providerContext.cheerio.load(res.data || "");
     const catalog: Post[] = [];
-    data?.map((element: any) => {
-      const title = element.title;
-      const link = element.id;
-      const image = element.image;
-      if (title && link && image) {
-        catalog.push({
-          title: title,
-          link: link,
-          image: image,
-        });
-      }
+    $(".flw-item").each((_, el) => {
+      const card = $(el);
+      const a = card.find(".film-poster-ahref[href]").first();
+      const title = card.find(".film-name").first().text().trim() || a.attr("title") || "";
+      const link = a.attr("href") || "";
+      const image = card.find("img").first().attr("src") || card.find("img").first().attr("data-src") || "";
+      if (title && link) catalog.push({ title, link: new URL(link, url).href, image });
     });
     return catalog;
   } catch (err) {

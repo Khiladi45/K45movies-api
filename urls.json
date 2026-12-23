@@ -51,6 +51,10 @@
     "name": "showbox",
     "url": "https://www.showbox.media"
   },
+  "zeefliz": {
+    "name": "zeefliz",
+    "url": "https://zeefliz2.xyz"
+  },
   "4khdhub": {
     "name": "4khdhub",
     "url": "https://4khdhub.lol"
@@ -91,17 +95,25 @@
     "name": "animesalt",
     "url": "https://animesalt.in"
   },
+  "1flex": {
+    "name": "1flex",
+    "url": "https://1flextv.org"
+  },
+  "consumet": {
+    "name": "hianime",
+    "url": "https://hianime.ba"
+  },
   "animeworld": {
     "name": "animeworld",
     "url": "https://watchanimeworld.one"
   },
   "movielinkdb": {
     "name": "movielinkbd",
-    "url": "https://ex5wfv.movielinkbd.li"
+    "url": "https://hntsgr.movielinkbd.cx"
   },
   "movielinkbd": {
     "name": "movielinkbd",
-    "url": "https://ex5wfv.movielinkbd.li"
+    "url": "https://hntsgr.movielinkbd.cx"
   },
   "mxplayer": {
     "name": "mxplayer",
@@ -118,6 +130,10 @@
   "hdmovieslife": {
     "name": "HDMoviesLife",
     "url": "https://moviehub.beer"
+  },
+  "play4u": {
+    "name": "Play4u",
+    "url": "https://play4u.org"
   },
   "dvdplay": {
     "name": "DVDPlay",
