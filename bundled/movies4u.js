@@ -901,9 +901,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
   return __async(this, null, function* () {
     var _a, _b, _c, _d, _e, _f, _g;
     try {
-      if (!headers3["Cookie"]) {
-        headers3["Cookie"] = "ext_name=ojplmecpdpgccookcobabopnaifgidhf; xla=s4t; cf_clearance=woQrFGXtLfmEMBEiGUsVHrUBMT8s3cmguIzmMjmvpkg-1770053679-1.2.1.1-xBrQdciOJsweUF6F2T_OtH6jmyanN_TduQ0yslc_XqjU6RcHSxI7.YOKv6ry7oYo64868HYoULnVyww536H2eVI3R2e4wKzsky6abjPdfQPxqpUaXjxfJ02o6jl3_Vkwr4uiaU7Wy596Vdst3y78HXvVmKdIohhtPvp.vZ9_L7wvWdce0GRixjh_6JiqWmWMws46hwEt3hboaS1e1e4EoWCvj5b0M_jVwvSxBOAW5emFzvT3QrnRh4nyYmKDERnY";
-      }
+      headers3 = __spreadValues({}, headers3);
       console.log("hubcloudExtractor", link);
       const baseUrl = link.split("/").slice(0, 3).join("/");
       const streamLinks = [];
@@ -926,7 +924,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
               force: true
             });
             if (wafResult.userAgent) headers3["User-Agent"] = wafResult.userAgent;
-            headers3["Cookie"] = (headers3["Cookie"] ? headers3["Cookie"] + "; " : "") + wafResult.cookies;
+            headers3["Cookie"] = mergeCookies(headers3["Cookie"], wafResult.cookies);
             vLinkRes = yield axios(`${link}`, { headers: headers3, signal });
           } else {
             console.log(
@@ -982,7 +980,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
               force: true
             });
             if (wafResult.userAgent) headers3["User-Agent"] = wafResult.userAgent;
-            headers3["Cookie"] = (headers3["Cookie"] ? headers3["Cookie"] + "; " : "") + wafResult.cookies;
+            headers3["Cookie"] = mergeCookies(headers3["Cookie"], wafResult.cookies);
             const retryRes = yield axios.get(vcloudLink, { headers: headers3, signal });
             vcloudText = retryRes.data;
           } else {
@@ -991,10 +989,11 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
         }
       }
       const $ = cheerio.load(vcloudText);
-      const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary");
+      const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary,.btn,.download-btn,a[href]");
       for (const element of linkClass) {
         const itm = $(element);
-        let link2 = itm.attr("href") || "";
+        let link2 = itm.attr("href") || itm.attr("data-url") || itm.attr("data-href") || "";
+        if (!/^https?:\/\//i.test(link2)) link2 = absoluteHref(link2, vcloudLink || link2);
         switch (true) {
           case (link2 == null ? void 0 : link2.includes("pixeld")):
             console.log("Pixeldrain link found:", link2);
@@ -1140,18 +1139,23 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
         }
       };
       streamLinks.sort((a, b) => getPriority(a.server) - getPriority(b.server));
+      if (!streamLinks.length) {
+        const fallback = genericCandidates(vcloudText || vLinkText, $, baseUrl)[0] || link;
+        console.warn("hubcloudExtractor: no direct stream found; returning iframe fallback", fallback);
+        return [{ server: "HubCloud Embed", link: fallback, type: "iframe" }];
+      }
       console.log("streamLinks", streamLinks);
       return streamLinks;
     } catch (error) {
-      throwProviderError("HubCloud", `extract ${link}`, error);
+      console.warn("hubcloudExtractor failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "HubCloud Embed", link, type: "iframe" }];
     }
   });
 }
-var hubcloudDecode, extractUrlFromScript, getPixelDrainUrl, getRedirectedPixelDrainUrl;
+var hubcloudDecode, extractUrlFromScript, getPixelDrainUrl, getRedirectedPixelDrainUrl, mergeCookies, absoluteHref, genericCandidates;
 var init_hubcloud = __esm({
   "providers/extractors/hubcloud.ts"() {
     "use strict";
-    init_providerErrors();
     init_gofile();
     hubcloudDecode = function(value) {
       if (value === void 0) {
@@ -1185,6 +1189,34 @@ var init_hubcloud = __esm({
         }
       }
       return "";
+    };
+    mergeCookies = (current, next) => {
+      var _a;
+      const values = `${current || ""}; ${next || ""}`.split(";").map((part) => part.trim()).filter(Boolean);
+      const seen = /* @__PURE__ */ new Map();
+      for (const value of values) {
+        const name = (_a = value.split("=", 1)[0]) == null ? void 0 : _a.trim();
+        if (name) seen.set(name, value);
+      }
+      return [...seen.values()].join("; ");
+    };
+    absoluteHref = (href, base) => {
+      try {
+        return new URL(href, base).href;
+      } catch (e) {
+        return href;
+      }
+    };
+    genericCandidates = (html, $, base) => {
+      const found = /* @__PURE__ */ new Set();
+      $("a[href], button[data-url], [data-href]").each((_i, el) => {
+        const value = $(el).attr("href") || $(el).attr("data-url") || $(el).attr("data-href") || "";
+        const url = absoluteHref(value, base);
+        if (/hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage/i.test(url)) found.add(url);
+      });
+      const matches = html.match(/https?:\/\/[^"'\s<>]*(?:hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage)[^"'\s<>]*/gi) || [];
+      matches.forEach((url) => found.add(url.replace(/&amp;/g, "&")));
+      return [...found];
     };
   }
 });
@@ -1241,7 +1273,7 @@ function getStream(_0) {
           }
         }
         const dotlinkText = dotlinkRes.data;
-        const vlink = dotlinkText.match(/<a\s+href="([^"]*cloud\.[^"]*)"/i) || [];
+        const vlink = dotlinkText.match(/<a\s+[^>]*(?:href|data-href)=["']([^"']*(?:cloud\.|hubcloud|gdflix|r2\.dev)[^"']*)["']/i) || [];
         if (vlink[1]) {
           link = vlink[1];
         } else {
@@ -1332,7 +1364,8 @@ function getStream(_0) {
         "movies4u"
       );
     } catch (error) {
-      throwProviderError("Movies4u", "stream", error);
+      console.warn("Movies4u stream extraction failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "Movies4u Embed", link, type: "iframe" }];
     }
   });
 }
@@ -1341,7 +1374,6 @@ var init_stream = __esm({
   "providers/movies4u/stream.ts"() {
     "use strict";
     init_hubcloud();
-    init_providerErrors();
     headers2 = {
       Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
       "Cache-Control": "no-store",

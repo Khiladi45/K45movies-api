@@ -1,5 +1,18 @@
 import { throwProviderError } from "../providerErrors";
 
+const mergeCookies = (current: string | undefined, next: string | undefined) => {
+  const seen = new Map<string, string>();
+  `${current || ""}; ${next || ""}`.split(";").map((part) => part.trim()).filter(Boolean).forEach((value) => {
+    const name = value.split("=", 1)[0]?.trim();
+    if (name) seen.set(name, value);
+  });
+  return [...seen.values()].join("; ");
+};
+
+const absoluteHref = (href: string, base: string) => {
+  try { return new URL(href, base).href; } catch { return href; }
+};
+
 export async function gdflixExtractor(
   link: string,
   signal: AbortSignal,
@@ -23,14 +36,15 @@ export async function gdflixExtractor(
           force: true,
           waitForCookie: "cf_clearance",
         });
-        wafCookies = wafResult.cookies;
+      wafCookies = wafResult.cookies;
+      if (wafResult.userAgent) headers["User-Agent"] = wafResult.userAgent;
       } else {
         throw error;
       }
     }
 
     if (wafCookies) {
-      headers["Cookie"] = wafCookies;
+      headers["Cookie"] = mergeCookies(headers["Cookie"], wafCookies);
     }
 
     const streamLinks: any[] = [];
@@ -135,11 +149,11 @@ export async function gdflixExtractor(
           type: "mkv",
         });
       } else {
-        const url = baseUrl + resumeDrive;
+        const url = absoluteHref(resumeDrive, baseUrl);
         const resumeDriveRes = await axios.get(url, { headers });
         const resumeDriveHtml = resumeDriveRes.data;
         const $resumeDrive = cheerio.load(resumeDriveHtml);
-        const resumeLink = $resumeDrive(".btn-success").attr("href");
+        const resumeLink = $resumeDrive(".btn-success,.btn-danger,.btn-primary,a[href*='pixeldrain'],a[href*='r2.dev']").first().attr("href");
         //   console.log('resumeLink', resumeLink);
         if (resumeLink) {
           streamLinks.push({
@@ -209,8 +223,21 @@ export async function gdflixExtractor(
       }
     } catch {}
 
+    if (!streamLinks.length) {
+      const candidates: string[] = [];
+      $drive("a[href], [data-href], [data-url]").each((_i: number, el: any) => {
+        const href = $drive(el).attr("href") || $drive(el).attr("data-href") || $drive(el).attr("data-url") || "";
+        const value = absoluteHref(href, link);
+        if (/gdflix|hubcloud|r2\.dev|pixeldrain|fastdl|gofile/i.test(value)) candidates.push(value);
+      });
+      const regex = data.match(/https?:\/\/[^"'\s<>]*(?:gdflix|hubcloud|r2\.dev|pixeldrain|fastdl|gofile)[^"'\s<>]*/gi) || [];
+      const fallback = candidates[0] || regex[0] || link;
+      console.warn("gdflixExtractor: no direct stream found; returning iframe fallback", fallback);
+      return [{ server: "GDFlix Embed", link: fallback, type: "iframe" }];
+    }
     return streamLinks;
   } catch (error) {
-    return streamLinks;
+    console.warn("gdflixExtractor failed; returning iframe fallback:", (error as any)?.message || error);
+    return [{ server: "GDFlix Embed", link, type: "iframe" }];
   }
 }

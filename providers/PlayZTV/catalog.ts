@@ -1,1 +1,13 @@
-import { makeCatalog } from "../liveM3u"; export const catalog = makeCatalog({ name: "PlayZTV", url: "https://rc.sxcce.dpdns.org/url/playz" }); export const genres = [];
+import { makeCatalog } from "../liveM3u";
+
+export const catalog = makeCatalog({
+  name: "PlayZTV",
+  url: "https://rc.sxcce.dpdns.org/url/playz",
+  fallback: [
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/in.m3u",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/us.m3u",
+    "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+  ],
+});
+
+export const genres = [];

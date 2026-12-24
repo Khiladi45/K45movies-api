@@ -75,10 +75,72 @@ var init_catalog = __esm({
   }
 });
 
+// providers/getBaseUrl.ts
+function getCache() {
+  var _a;
+  const state = typeof providerGlobal !== "undefined" && providerGlobal ? providerGlobal : globalThis;
+  (_a = state.__vegaProviderBaseUrlCache__) != null ? _a : state.__vegaProviderBaseUrlCache__ = { expiresAt: 0 };
+  return state.__vegaProviderBaseUrlCache__;
+}
+function fetchProviderUrls() {
+  return __async(this, null, function* () {
+    const cache = getCache();
+    if (cache.data && Date.now() < cache.expiresAt) {
+      return cache.data;
+    }
+    if (cache.request) {
+      return cache.request;
+    }
+    const request = fetch(urlsEndpoint).then((response) => __async(null, null, function* () {
+      if (!response.ok) {
+        throw new Error(`URL configuration request failed: ${response.status}`);
+      }
+      const data = yield response.json();
+      console.log("Fetched provider URL configuration");
+      cache.data = data;
+      cache.expiresAt = Date.now() + cacheTtl;
+      return data;
+    })).catch((error) => {
+      if (cache.data) {
+        console.warn("Using stale provider URL configuration", error);
+        return cache.data;
+      }
+      throw error;
+    }).finally(() => {
+      cache.request = void 0;
+    });
+    Object.defineProperty(cache, "request", {
+      configurable: true,
+      enumerable: false,
+      value: request,
+      writable: true
+    });
+    return request;
+  });
+}
+var urlsEndpoint, cacheTtl, getBaseUrl;
+var init_getBaseUrl = __esm({
+  "providers/getBaseUrl.ts"() {
+    "use strict";
+    urlsEndpoint = "https://raw.githubusercontent.com/Khiladi45/K45movies-api/main/urls.json";
+    cacheTtl = 60 * 60 * 1e3;
+    getBaseUrl = (providerValue2) => __async(null, null, function* () {
+      var _a, _b;
+      try {
+        const providerUrls = yield fetchProviderUrls();
+        return (_b = (_a = providerUrls[providerValue2]) == null ? void 0 : _a.url) != null ? _b : "";
+      } catch (error) {
+        console.error(`Error fetching baseUrl: ${providerValue2}`, error);
+        throw error;
+      }
+    });
+  }
+});
+
 // providers/movieBoxWeb/utils.ts
 function getProviderBaseUrl() {
   return __async(this, null, function* () {
-    return defaultBaseUrl;
+    return (yield getBaseUrl(providerValue).catch(() => "")) || defaultBaseUrl;
   });
 }
 function parseNuxtDetail(html, cheerio) {
@@ -185,10 +247,12 @@ function detailPath(link) {
 function absoluteUrl(baseUrl, path) {
   return new URL(path, `${baseUrl}/`).toString();
 }
-var defaultBaseUrl;
+var providerValue, defaultBaseUrl;
 var init_utils = __esm({
   "providers/movieBoxWeb/utils.ts"() {
     "use strict";
+    init_getBaseUrl();
+    providerValue = "movieBoxWeb";
     defaultBaseUrl = "https://officialmoviebox.com";
   }
 });
@@ -634,7 +698,6 @@ var defaultUserAgent, requestHeaders2, MovieBoxPlaybackLimitError, getStream;
 var init_stream = __esm({
   "providers/movieBoxWeb/stream.ts"() {
     "use strict";
-    init_providerErrors();
     init_utils();
     defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     requestHeaders2 = {
@@ -768,7 +831,12 @@ var init_stream = __esm({
           }
           if (!playResult || playResult.noContent || ((_e = playResult.data) == null ? void 0 : _e.hasResource) === false) {
             console.warn("[movieBoxWeb] No playable resource found for:", playback.detailPath);
-            return [];
+            return [{
+              server: "MovieBox Web Embed",
+              link: absoluteUrl(baseUrl, `/movies/${playback.detailPath}`),
+              type: "iframe",
+              headers: streamHeaders
+            }];
           }
           if (playResult.code !== 0) {
             throw new Error(
@@ -776,7 +844,9 @@ var init_stream = __esm({
             );
           }
           const playData = playResult.data;
-          if (!playData) return [];
+          if (!playData) {
+            return [{ server: "MovieBox Web Embed", link: absoluteUrl(baseUrl, `/movies/${playback.detailPath}`), type: "iframe", headers: streamHeaders }];
+          }
           const sources = [
             ...playData.streams || [],
             ...playData.hls || [],
@@ -807,7 +877,8 @@ var init_stream = __esm({
             }))
           );
         } catch (error) {
-          throwProviderError("MovieBox Web", "stream", error);
+          console.warn("MovieBox Web stream extraction failed:", (error == null ? void 0 : error.message) || error);
+          return /^https?:\/\//i.test(link) ? [{ server: "MovieBox Web Embed", link, type: "iframe" }] : [];
         }
       });
     };

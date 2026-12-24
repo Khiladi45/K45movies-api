@@ -1,5 +1,4 @@
 import { ProviderContext, Stream, TextTracks } from "../types";
-import { throwProviderError } from "../providerErrors";
 import {
   absoluteUrl,
   decodeLink,
@@ -357,7 +356,12 @@ export const getStream = async function ({
       playResult.data?.hasResource === false
     ) {
       console.warn("[movieBoxWeb] No playable resource found for:", playback.detailPath);
-      return [];
+      return [{
+        server: "MovieBox Web Embed",
+        link: absoluteUrl(baseUrl, `/movies/${playback.detailPath}`),
+        type: "iframe",
+        headers: streamHeaders,
+      }];
     }
 
     if (playResult.code !== 0) {
@@ -367,7 +371,9 @@ export const getStream = async function ({
     }
 
     const playData = playResult.data;
-    if (!playData) return [];
+    if (!playData) {
+      return [{ server: "MovieBox Web Embed", link: absoluteUrl(baseUrl, `/movies/${playback.detailPath}`), type: "iframe", headers: streamHeaders }];
+    }
 
     const sources = [
       ...(playData.streams || []),
@@ -398,7 +404,10 @@ export const getStream = async function ({
         headers: streamHeaders,
       })),
     );
-  } catch (error) {
-    throwProviderError("MovieBox Web", "stream", error);
+  } catch (error: any) {
+    console.warn("MovieBox Web stream extraction failed:", error?.message || error);
+    return /^https?:\/\//i.test(link)
+      ? [{ server: "MovieBox Web Embed", link, type: "iframe" }]
+      : [];
   }
 };

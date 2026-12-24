@@ -29,7 +29,7 @@ export const getEpisodes = async function ({
   providerContext: ProviderContext;
 }): Promise<EpisodeLink[]> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
   const pageUrl = absolutize(url, baseUrl);
 
   try {

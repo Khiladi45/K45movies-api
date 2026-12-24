@@ -283,14 +283,16 @@ var getStream;
 var init_stream = __esm({
   "providers/hiAnime/stream.ts"() {
     "use strict";
+    init_getBaseUrl();
     getStream = function(_0) {
       return __async(this, arguments, function* ({
         link: id,
         providerContext
       }) {
         try {
-          const streamUrl = typeof id === "string" && /^https?:\/\//i.test(id) ? id : `https://hianime.ba/watch/${id}`;
-          return [{ server: "HiAnime", link: streamUrl, type: "iframe", headers: { Referer: "https://hianime.ba/" } }];
+          const baseUrl = ((yield getBaseUrl("consumet").catch(() => "")) || "https://hianime.ba").replace(/\/+$/, "");
+          const streamUrl = typeof id === "string" && /^https?:\/\//i.test(id) ? id : `${baseUrl}/watch/${id}`;
+          return [{ server: "HiAnime", link: streamUrl, type: "iframe", headers: { Referer: `${baseUrl}/` } }];
         } catch (err) {
           console.error(err);
           return [];

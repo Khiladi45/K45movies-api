@@ -1,6 +1,5 @@
 import { ProviderContext } from "../types";
 import { hubcloudExtractor } from "../extractors/hubcloud";
-import { throwProviderError } from "../providerErrors";
 
 function rot13(str: string) {
   return str.replace(/[a-zA-Z]/g, function (char) {
@@ -20,6 +19,21 @@ const safeAtob = (str: string) => {
     return null;
   }
 };
+
+function genericMediaLinks($: any, html: string, base: string): string[] {
+  const links = new Set<string>();
+  const add = (value: string) => {
+    try {
+      const url = new URL(value, base).href;
+      if (/r2\.dev|hubcloud|gdflix/i.test(url)) links.add(url);
+    } catch {}
+  };
+  $("a[href], [data-href], [data-url]").each((_i: number, el: any) => {
+    add($(el).attr("href") || $(el).attr("data-href") || $(el).attr("data-url") || "");
+  });
+  for (const value of html.match(/https?:\/\/[^"'\s<>]*(?:r2\.dev|hubcloud|gdflix)[^"'\s<>]*/gi) || []) add(value);
+  return [...links];
+}
 
 export function decodeString(encryptedString: string) {
   if (!encryptedString) return null;
@@ -82,7 +96,8 @@ export async function getStream({
       text = res.data || "";
 
       // Check for reurl in script
-      const reurlMatch = text.match(/var\s+reurl\s*=\s*["']([^"']+)["']/i);
+      const reurlMatch = text.match(/(?:var|let|const)\s+reurl\s*=\s*["']([^"']+)["']/i) ||
+        text.match(/reurl\s*[:=]\s*["']([^"']+)["']/i);
       if (reurlMatch) {
         currentLink = reurlMatch[1];
         const res2 = await axios.get(currentLink, {
@@ -93,7 +108,7 @@ export async function getStream({
       }
 
       // Check for s('o', '...')
-      const encryptedString = text.split("s('o','")?.[1]?.split("',180")?.[0];
+      const encryptedString = text.match(/s\(\s*["']o["']\s*,\s*["']([^"']+)["']/i)?.[1];
       if (encryptedString) {
         const decoded = decodeString(encryptedString);
         if (decoded?.o) {
@@ -113,7 +128,8 @@ export async function getStream({
     }
 
     const $ = cheerio.load(text);
-    const directR2 = $('a[href*="r2.dev"]').attr("href");
+    const genericLinks = genericMediaLinks($, text, currentLink);
+    const directR2 = $('a[href*="r2.dev"]').attr("href") || genericLinks.find((value) => /r2\.dev/i.test(value));
     if (directR2) {
       return [
         {
@@ -151,10 +167,11 @@ export async function getStream({
     };
     driveLinks.sort((a, b) => qualityOrder[b.quality] - qualityOrder[a.quality]);
 
-    hubdriveLink =
-      driveLinks[0]?.link ||
-      text.match(/href="(https:\/\/hubcloud\.[^\/]+\/drive\/[^"]+)"/)?.[1] ||
-      "";
+    hubdriveLink = driveLinks[0]?.link || genericLinks.find((value) => /hubcloud|gdflix/i.test(value)) || "";
+
+    if (!hubdriveLink && genericLinks.length) {
+      return genericLinks.map((value) => ({ server: "HDHub4u Fallback", link: value, type: "iframe" }));
+    }
 
     if (
       !hubdriveLink &&
@@ -173,6 +190,10 @@ export async function getStream({
   }
 
   let hubcloudLink = hubdriveLink;
+  if (!hubcloudLink) {
+    console.warn("HDHub4U: no intermediate link found; returning original iframe fallback");
+    return [{ server: "HDHub4U Embed", link, type: "iframe" }];
+  }
   try {
     if (hubdriveLink) {
       const hubdriveLinkRes = await axios.get(hubdriveLink, { headers, signal });
@@ -198,6 +219,7 @@ export async function getStream({
       "hdhub4u",
     );
   } catch (error: any) {
-    throwProviderError("HDHub4u", "stream", error);
+    console.warn("HDHub4U stream extraction failed; returning iframe fallback:", error?.message || error);
+    return [{ server: "HDHub4U Embed", link, type: "iframe" }];
   }
 }

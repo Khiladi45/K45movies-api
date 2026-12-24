@@ -20,7 +20,7 @@ export const getEpisodes = async function ({
   providerContext: ProviderContext;
 }): Promise<EpisodeLink[]> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
   const pageUrl = new URL(url, `${baseUrl}/`).href;
 
   if (isWatchHost(pageUrl)) {

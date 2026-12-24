@@ -1,7 +1,6 @@
 import { Stream, ProviderContext } from "../types";
 import { hubcloudExtractor } from "../extractors/hubcloud";
 import { gdflixExtractor } from "../extractors/gdflix";
-import { throwProviderError } from "../providerErrors";
 
 export const getStream = async function ({
   link: url,
@@ -91,6 +90,7 @@ export const getStream = async function ({
       "drive",
     );
   } catch (err: any) {
-    throwProviderError("Drive", "stream", err);
+    console.warn("Drive stream extraction failed; returning iframe fallback:", err?.message || err);
+    return [{ server: "Drive Embed", link: url, type: "iframe" }];
   }
 };

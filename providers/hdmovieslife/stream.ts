@@ -1,5 +1,4 @@
 import { ProviderContext, Stream } from "../types";
-import { throwProviderError } from "../providerErrors";
 import { formValues, getQuality, isHdlinks, qualityRank } from "./utils";
 import { followHeadRedirects, httpUrl, mediaExtension, probeMedia, responseUrl } from "../extractors/httpMedia";
 import { pixelDrainDirect } from "../extractors/directFiles";
@@ -231,7 +230,8 @@ export async function getStream({
       clearTimeout(deadline);
       signal?.removeEventListener("abort", cancel);
     }
-  } catch (err) {
-    throwProviderError("HDMoviesLife", "stream", err);
+  } catch (err: any) {
+    console.warn("HDMoviesLife stream extraction failed; returning iframe fallback:", err?.message || err);
+    return [{ server: "HDMoviesLife Embed", link, type: "iframe" }];
   }
 }

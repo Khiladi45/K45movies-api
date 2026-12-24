@@ -1,4 +1,3 @@
-import { throwProviderError } from "../providerErrors";
 import { ProviderContext } from "../types";
 import { gofileExtractor } from "./gofile";
 
@@ -46,6 +45,35 @@ const getRedirectedPixelDrainUrl = (
   return "";
 };
 
+const mergeCookies = (current: string | undefined, next: string | undefined) => {
+  const values = `${current || ""}; ${next || ""}`
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const seen = new Map<string, string>();
+  for (const value of values) {
+    const name = value.split("=", 1)[0]?.trim();
+    if (name) seen.set(name, value);
+  }
+  return [...seen.values()].join("; ");
+};
+
+const absoluteHref = (href: string, base: string) => {
+  try { return new URL(href, base).href; } catch { return href; }
+};
+
+const genericCandidates = (html: string, $: any, base: string) => {
+  const found = new Set<string>();
+  $("a[href], button[data-url], [data-href]").each((_i: number, el: any) => {
+    const value = $(el).attr("href") || $(el).attr("data-url") || $(el).attr("data-href") || "";
+    const url = absoluteHref(value, base);
+    if (/hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage/i.test(url)) found.add(url);
+  });
+  const matches = html.match(/https?:\/\/[^"'\s<>]*(?:hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage)[^"'\s<>]*/gi) || [];
+  matches.forEach((url) => found.add(url.replace(/&amp;/g, "&")));
+  return [...found];
+};
+
 
 
 async function resolveGofileLink(
@@ -85,10 +113,7 @@ export async function hubcloudExtractor(
   providerValue?: string,
 ) {
   try {
-    if (!headers["Cookie"]) {
-      headers["Cookie"] =
-        "ext_name=ojplmecpdpgccookcobabopnaifgidhf; xla=s4t; cf_clearance=woQrFGXtLfmEMBEiGUsVHrUBMT8s3cmguIzmMjmvpkg-1770053679-1.2.1.1-xBrQdciOJsweUF6F2T_OtH6jmyanN_TduQ0yslc_XqjU6RcHSxI7.YOKv6ry7oYo64868HYoULnVyww536H2eVI3R2e4wKzsky6abjPdfQPxqpUaXjxfJ02o6jl3_Vkwr4uiaU7Wy596Vdst3y78HXvVmKdIohhtPvp.vZ9_L7wvWdce0GRixjh_6JiqWmWMws46hwEt3hboaS1e1e4EoWCvj5b0M_jVwvSxBOAW5emFzvT3QrnRh4nyYmKDERnY";
-    }
+    headers = { ...headers };
     console.log("hubcloudExtractor", link);
     // console.log("headers", headers);
     const baseUrl = link.split("/").slice(0, 3).join("/");
@@ -115,9 +140,7 @@ export async function hubcloudExtractor(
             force: true,
           });
           if (wafResult.userAgent) headers["User-Agent"] = wafResult.userAgent;
-          headers["Cookie"] =
-            (headers["Cookie"] ? headers["Cookie"] + "; " : "") +
-            wafResult.cookies;
+          headers["Cookie"] = mergeCookies(headers["Cookie"], wafResult.cookies);
           vLinkRes = await axios(`${link}`, { headers, signal });
         } else {
           console.log(
@@ -185,9 +208,7 @@ export async function hubcloudExtractor(
             force: true,
           });
           if (wafResult.userAgent) headers["User-Agent"] = wafResult.userAgent;
-          headers["Cookie"] =
-            (headers["Cookie"] ? headers["Cookie"] + "; " : "") +
-            wafResult.cookies;
+          headers["Cookie"] = mergeCookies(headers["Cookie"], wafResult.cookies);
           const retryRes = await axios.get(vcloudLink, { headers, signal });
           vcloudText = retryRes.data;
         } else {
@@ -198,10 +219,11 @@ export async function hubcloudExtractor(
     const $ = cheerio.load(vcloudText);
     // console.log("vcloudRes", $.text());
 
-    const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary");
+    const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary,.btn,.download-btn,a[href]");
     for (const element of linkClass) {
       const itm = $(element);
-      let link = itm.attr("href") || "";
+      let link = itm.attr("href") || itm.attr("data-url") || itm.attr("data-href") || "";
+      if (!/^https?:\/\//i.test(link)) link = absoluteHref(link, vcloudLink || link);
 
       switch (true) {
         case link?.includes("pixeld"):
@@ -380,9 +402,15 @@ export async function hubcloudExtractor(
 
 
 
+    if (!streamLinks.length) {
+      const fallback = genericCandidates(vcloudText || vLinkText, $, baseUrl)[0] || link;
+      console.warn("hubcloudExtractor: no direct stream found; returning iframe fallback", fallback);
+      return [{ server: "HubCloud Embed", link: fallback, type: "iframe" }];
+    }
     console.log("streamLinks", streamLinks);
     return streamLinks;
   } catch (error: any) {
-    throwProviderError("HubCloud", `extract ${link}`, error);
+    console.warn("hubcloudExtractor failed; returning iframe fallback:", error?.message || error);
+    return [{ server: "HubCloud Embed", link, type: "iframe" }];
   }
 }

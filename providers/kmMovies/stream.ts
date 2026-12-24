@@ -1,7 +1,6 @@
 import { ProviderContext, Stream } from "../types";
 import { gofileExtractor } from "../extractors/gofile";
 import { hubcloudExtractor } from "../extractors/hubcloud";
-import { throwProviderError } from "../providerErrors";
 
 const headers = {
   "User-Agent":
@@ -578,8 +577,13 @@ export async function getStream({
       );
     }
 
+    if (!streams.length) {
+      console.warn("KMMovies: no direct resolver succeeded; returning iframe fallback");
+      return [{ server: "KMMovies Embed", link, type: "iframe" }];
+    }
     return streams;
   } catch (error: any) {
-    throwProviderError("KMMovies", "stream", error);
+    console.warn("KMMovies stream extraction failed; returning iframe fallback:", error?.message || error);
+    return [{ server: "KMMovies Embed", link, type: "iframe" }];
   }
 }

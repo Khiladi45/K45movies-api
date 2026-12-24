@@ -70,7 +70,7 @@ async function fetchPosts({
     const baseUrl =
       ((await getBaseUrl("animesalt").catch(() => "")) || "https://animesalt.in").replace(/\/+$/, "");
 
-    let url = baseUrl;
+    let url = filter ? `${baseUrl}/${filter.replace(/^\/+/, "")}` : baseUrl;
     if (query && query.trim()) {
       url = `${baseUrl}/search.php?search=${encodeURIComponent(query.trim())}`;
     }
@@ -145,6 +145,19 @@ async function fetchPosts({
 
       const image = img ? resolveUrl(img) : "";
 
+      seen.add(link);
+      catalog.push({ title, link, image });
+    });
+
+    // Current Animesalt uses Tailwind cards without the legacy class names.
+    // Keep a broad anchor fallback so a class rename does not empty the catalog.
+    $("a[href*='/movies/'], a[href*='/tv/']").each((_, el) => {
+      const anchor = $(el);
+      const link = resolveUrl(anchor.attr("href") || "");
+      if (!link || seen.has(link)) return;
+      const title = (anchor.find("img").attr("alt") || anchor.text() || "").replace(/\s+/g, " ").trim();
+      if (!title || title.length < 2) return;
+      const image = resolveUrl(anchor.find("img").attr("src") || anchor.find("img").attr("data-src") || "");
       seen.add(link);
       catalog.push({ title, link, image });
     });

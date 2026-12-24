@@ -63,7 +63,7 @@ export const getMeta = async function ({
   providerContext: ProviderContext;
 }): Promise<Info> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
   const url = new URL(link, `${baseUrl}/`).href;
 
   try {

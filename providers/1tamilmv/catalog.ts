@@ -1,4 +1,8 @@
 export const catalog = [
+  {
+    title: "Watch Online",
+    filter: "/watch-online/",
+  },
   // Homepage "TOP RELEASES THIS WEEK" widget — the only section whose links
   // ([W] luluvido embeds) are directly streamable.
   {

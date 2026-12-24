@@ -4443,8 +4443,10 @@ var init_stream = __esm({
           } catch (e) {
           }
         }
+        const fallbackLink = [payload.webUrl, payload.link, payload.url].find((value) => typeof value === "string" && /^https?:\/\//i.test(value));
         if (!tmdbId) {
-          return [];
+          console.warn("autoEmbed: missing TMDB id; returning intermediate iframe fallback");
+          return fallbackLink ? [{ server: "AutoEmbed", link: fallbackLink, type: "iframe" }] : [];
         }
         const skipPromise = (() => __async(null, null, function* () {
           var _a2;
@@ -4546,6 +4548,10 @@ var init_stream = __esm({
           return 0;
         });
         console.log(`MultiStream resolved ${cleanStreams.length} stream(s)`);
+        if (!cleanStreams.length && fallbackLink) {
+          console.warn("autoEmbed: extractors returned no streams; returning intermediate iframe fallback");
+          return [{ server: "AutoEmbed", link: fallbackLink, type: "iframe" }];
+        }
         return cleanStreams;
       } catch (err) {
         console.error("autoEmbed getStream error:", err);

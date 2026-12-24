@@ -62,7 +62,7 @@ export const getMeta = async function ({
   providerContext: ProviderContext;
 }): Promise<Info> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
   const url = new URL(link, `${baseUrl}/`).href;
 
   try {

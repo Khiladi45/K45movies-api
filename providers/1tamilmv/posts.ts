@@ -28,7 +28,7 @@ export const getPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
   const headers = commonHeaders || {};
   if (filter === WATCH_FILTER) {
     return page > 1 ? [] : watchWidgetPosts(baseUrl, signal, axios, cheerio, headers);
@@ -49,7 +49,7 @@ export const getSearchPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+  const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
   const headers = commonHeaders || {};
   const query = cleanText(searchQuery);
   if (!query) return [];
@@ -137,7 +137,7 @@ async function watchWidgetPosts(
   }
   const html = await fetchText(axios, url, signal, headers);
   if (!html || signal?.aborted) return [];
-  const $ = cheerio.load(html, { xml: { xmlMode: false } });
+  const $ = cheerio.load(html);
 
   const posts: Post[] = [];
   const seen = new Set<string>();
@@ -153,7 +153,17 @@ async function watchWidgetPosts(
 
       const block = anchor.closest("p, div").get(0);
       const topic = topics.get(block);
-      if (!topic) return;
+      if (!topic) {
+        // Some current homepage templates omit the adjacent topic anchor but
+        // still expose a playable [W] link. Keep it visible instead of
+        // dropping the entire Watch Online category.
+        const label = cleanText(anchor.closest("p, li, div").text()).replace(/^\[W\]\s*/i, "");
+        if (label.length > 2 && !seen.has(href)) {
+          seen.add(href);
+          posts.push({ title: label.slice(0, 120), link: href, image: "" });
+        }
+        return;
+      }
       topics.delete(block);
       if (seen.has(href)) return;
       const release = topic.match(/\/topic\/\d+-(.+?)-((?:19|20)\d{2})(?:-|\/|$)/i);
@@ -190,7 +200,7 @@ async function posts({
   try {
     const data = await fetchText(axios, url, signal, headers);
     if (!data || signal?.aborted) return [];
-    const $ = cheerio.load(data, { xml: { xmlMode: false } });
+    const $ = cheerio.load(data);
     const baseUrl = new URL(url).origin;
 
     const catalog: Post[] = [];

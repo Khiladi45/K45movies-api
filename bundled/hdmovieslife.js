@@ -289,7 +289,7 @@ var init_posts = __esm({
         providerContext
       }) {
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
         const headers = commonHeaders || {};
         const path = filter && filter !== "/" ? filter : "/movies";
         const url = withPage(
@@ -312,7 +312,7 @@ var init_posts = __esm({
         providerContext
       }) {
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
         const headers = commonHeaders || {};
         const query = cleanText(searchQuery);
         if (!query) return [];
@@ -378,7 +378,7 @@ var init_meta = __esm({
         providerContext
       }) {
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
         const url = new URL(link, `${baseUrl}/`).href;
         try {
           const html = yield fetchHtml(axios, url, commonHeaders);
@@ -764,7 +764,8 @@ function getStream(_0) {
         signal == null ? void 0 : signal.removeEventListener("abort", cancel);
       }
     } catch (err) {
-      throwProviderError("HDMoviesLife", "stream", err);
+      console.warn("HDMoviesLife stream extraction failed; returning iframe fallback:", (err == null ? void 0 : err.message) || err);
+      return [{ server: "HDMoviesLife Embed", link, type: "iframe" }];
     }
   });
 }
@@ -772,7 +773,6 @@ var isFxFilePage, accumulateCookies;
 var init_stream = __esm({
   "providers/hdmovieslife/stream.ts"() {
     "use strict";
-    init_providerErrors();
     init_utils();
     init_httpMedia();
     init_directFiles();
@@ -816,7 +816,7 @@ var init_episodes = __esm({
       }) {
         var _a;
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+        const baseUrl = (yield getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
         const pageUrl = absolutize(url, baseUrl);
         try {
           const controller = new AbortController();

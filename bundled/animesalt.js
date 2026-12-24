@@ -68,15 +68,15 @@ var init_catalog = __esm({
     catalog = [
       {
         title: "Trending",
-        filter: ""
+        filter: "/browse/trending"
       },
       {
         title: "Series",
-        filter: "series"
+        filter: "/browse/tv"
       },
       {
         title: "Movies",
-        filter: "movies"
+        filter: "/browse/movies"
       }
     ];
   }
@@ -182,7 +182,7 @@ function fetchPosts(_0) {
       if (page > 1) return [];
       const { axios, cheerio } = providerContext;
       const baseUrl = ((yield getBaseUrl("animesalt").catch(() => "")) || "https://animesalt.in").replace(/\/+$/, "");
-      let url = baseUrl;
+      let url = filter ? `${baseUrl}/${filter.replace(/^\/+/, "")}` : baseUrl;
       if (query && query.trim()) {
         url = `${baseUrl}/search.php?search=${encodeURIComponent(query.trim())}`;
       }
@@ -224,6 +224,16 @@ function fetchPosts(_0) {
         if (!title) return;
         let img = card.find("img").attr("data-src") || card.find("img").attr("src") || "";
         const image = img ? resolveUrl(img) : "";
+        seen.add(link);
+        catalog2.push({ title, link, image });
+      });
+      $("a[href*='/movies/'], a[href*='/tv/']").each((_, el) => {
+        const anchor = $(el);
+        const link = resolveUrl(anchor.attr("href") || "");
+        if (!link || seen.has(link)) return;
+        const title = (anchor.find("img").attr("alt") || anchor.text() || "").replace(/\s+/g, " ").trim();
+        if (!title || title.length < 2) return;
+        const image = resolveUrl(anchor.find("img").attr("src") || anchor.find("img").attr("data-src") || "");
         seen.add(link);
         catalog2.push({ title, link, image });
       });

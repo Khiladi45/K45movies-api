@@ -1,6 +1,5 @@
 import { ProviderContext, Stream } from "../types";
 import { hubcloudExtractor } from "../extractors/hubcloud";
-import { throwProviderError } from "../providerErrors";
 
 const headers = {
   Accept:
@@ -77,7 +76,7 @@ export async function getStream({
 
       const dotlinkText = dotlinkRes.data;
       // console.log('dotlinkText', dotlinkText);
-      const vlink = dotlinkText.match(/<a\s+href="([^"]*cloud\.[^"]*)"/i) || [];
+      const vlink = dotlinkText.match(/<a\s+[^>]*(?:href|data-href)=["']([^"']*(?:cloud\.|hubcloud|gdflix|r2\.dev)[^"']*)["']/i) || [];
       // console.log('vLink', vlink[1]);
       if (vlink[1]) {
         link = vlink[1];
@@ -109,7 +108,7 @@ export async function getStream({
           const reurlMatch = fastdlRes.data.match(/var reurl = "([^"]+)";/);
           if (reurlMatch && reurlMatch[1]) {
             const actualLink = reurlMatch[1].replace(
-              "https://fastdl.zip/dl.php?link=",
+                "https://fastdl.zip/dl.php?link=",
               "",
             );
             streamLinks.push({
@@ -195,6 +194,7 @@ export async function getStream({
       "movies4u",
     );
   } catch (error: any) {
-    throwProviderError("Movies4u", "stream", error);
+      console.warn("Movies4u stream extraction failed; returning iframe fallback:", error?.message || error);
+      return [{ server: "Movies4u Embed", link, type: "iframe" }];
   }
 }

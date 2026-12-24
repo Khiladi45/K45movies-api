@@ -58,69 +58,126 @@ var __async = (__this, __arguments, generator) => {
 
 // providers/liveM3u.ts
 function parseM3u(text) {
-  var _a, _b, _c, _d;
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const lines = String(text || "").split(/\r?\n/).map((line) => line.trim());
   const out = [];
-  let meta = "";
+  let extinf = "";
   for (const line of lines) {
-    if (line.startsWith("#EXTINF")) meta = line;
-    else if (!line.startsWith("#") && /^https?:\/\//i.test(line)) {
-      const title = ((_b = (_a = meta.match(/,(.*)$/)) == null ? void 0 : _a[1]) == null ? void 0 : _b.trim()) || new URL(line).hostname;
-      const group = ((_c = meta.match(/group-title=["']([^"']+)/i)) == null ? void 0 : _c[1]) || "Live TV";
-      const logo = ((_d = meta.match(/tvg-logo=["']([^"']+)/i)) == null ? void 0 : _d[1]) || "";
-      out.push({ title, link: line, image: logo, tag: group, aspectRatio: 16 / 9, isLive: true });
-      meta = "";
+    if (!line) continue;
+    if (/^#EXTINF\s*:/i.test(line)) {
+      extinf = line;
+      continue;
     }
+    if (line.startsWith("#") || !/^https?:\/\//i.test(line)) continue;
+    let fallbackTitle = "Live Channel";
+    try {
+      fallbackTitle = new URL(line).hostname;
+    } catch (e) {
+    }
+    const title = extinfTitle(extinf) || fallbackTitle;
+    out.push({
+      title: title || "Live Channel",
+      link: line,
+      image: attribute(extinf, "tvg-logo"),
+      tag: attribute(extinf, "group-title") || "Live TV",
+      aspectRatio: 16 / 9,
+      isLive: true
+    });
+    extinf = "";
   }
   return out;
 }
+function requestPlaylist(source2, ctx, signal) {
+  return __async(this, null, function* () {
+    var _a, _b, _c;
+    const response = yield ctx.axios.get(source2, {
+      signal,
+      timeout: 15e3,
+      maxRedirects: 5,
+      headers: __spreadValues(__spreadValues({}, DEFAULT_HEADERS), ctx.commonHeaders || {}),
+      validateStatus: (status) => status >= 200 && status < 400
+    });
+    const body = typeof response.data === "string" ? response.data : String(response.data || "");
+    const contentType = String(((_a = response.headers) == null ? void 0 : _a["content-type"]) || ((_b = response.headers) == null ? void 0 : _b["Content-Type"]) || "");
+    if (isHtml(body, contentType)) throw new Error("HTML/anti-bot response from " + source2);
+    if (isM3u(body)) return body;
+    const redirected = (_c = body.trim().match(/^https?:\/\/\S+$/i)) == null ? void 0 : _c[0];
+    if (redirected && redirected !== source2) return requestPlaylist(redirected, ctx, signal);
+    throw new Error("Response is not an #EXTM3U playlist from " + source2);
+  });
+}
 function load(source2, ctx, signal) {
   return __async(this, null, function* () {
-    const candidates = [source2.url, ...source2.fallback || []];
+    const candidates = [...new Set([source2.url, ...source2.fallback || []].filter(Boolean))];
     for (const candidate of candidates) {
       try {
-        const response = yield ctx.axios.get(candidate, { signal, timeout: 15e3, headers: ctx.commonHeaders });
-        const body = String(response.data || "");
-        const resolved = /^https?:\/\/[^\s]+$/i.test(body.trim()) ? body.trim() : candidate;
-        const playlist = resolved === candidate ? body : String((yield ctx.axios.get(resolved, { signal, timeout: 15e3, headers: ctx.commonHeaders })).data || "");
-        const posts = parseM3u(playlist);
+        const posts = parseM3u(yield requestPlaylist(candidate, ctx, signal));
         if (posts.length) return posts;
-      } catch (e) {
+        console.warn("[" + source2.name + "] playlist parsed but contained no channels: " + candidate);
+      } catch (error) {
+        console.warn("[" + source2.name + "] playlist candidate failed: " + candidate, (error == null ? void 0 : error.message) || error);
       }
     }
+    console.error("[" + source2.name + "] all playlist candidates failed");
     return [];
   });
 }
-function makeCatalog(source2) {
+function makeCatalog(_source) {
   return [{ title: "Live Channels", filter: "live" }];
 }
 function makePosts(source2) {
   return (_0) => __async(null, [_0], function* ({ signal, providerContext }) {
-    return (yield load(source2, providerContext, signal)).slice(0, 500).map((post) => __spreadProps(__spreadValues({}, post), { link: JSON.stringify({ title: post.title, link: post.link, image: post.image }) }));
+    return (yield load(source2, providerContext, signal)).slice(0, 500).map(encodePost);
   });
 }
 function makeSearch(source2) {
   return (_0) => __async(null, [_0], function* ({ searchQuery, signal, providerContext }) {
-    const query = searchQuery.toLowerCase();
-    return (yield load(source2, providerContext, signal)).filter((post) => post.title.toLowerCase().includes(query)).slice(0, 100).map((post) => __spreadProps(__spreadValues({}, post), { link: JSON.stringify({ title: post.title, link: post.link, image: post.image }) }));
+    const query = searchQuery.trim().toLowerCase();
+    return (yield load(source2, providerContext, signal)).filter((post) => !query || post.title.toLowerCase().includes(query)).slice(0, 100).map(encodePost);
   });
 }
 function getMeta(_0) {
-  return __async(this, arguments, function* ({ link, providerContext }) {
-    const item = JSON.parse(link);
-    return { title: item.title, image: item.image || "", synopsis: "Live channel", imdbId: "", type: "live", linkList: [{ title: "Live", directLinks: [{ title: "Watch", link: item.link, type: "movie" }] }] };
+  return __async(this, arguments, function* ({ link }) {
+    let item;
+    try {
+      item = JSON.parse(link);
+    } catch (e) {
+      item = { title: "Live", link };
+    }
+    return {
+      title: item.title || "Live Channel",
+      image: item.image || "",
+      synopsis: "Live channel",
+      imdbId: "",
+      type: "live",
+      linkList: [{ title: "Live", directLinks: [{ title: "Watch", link: item.link, type: "movie" }] }]
+    };
   });
 }
 function getStream(_0) {
-  return __async(this, arguments, function* ({ link }) {
-    const item = (() => {
-      try {
-        return JSON.parse(link);
-      } catch (e) {
-        return { title: "Live", link };
+  return __async(this, arguments, function* ({ link, providerContext }) {
+    try {
+      const item = (() => {
+        try {
+          return JSON.parse(link);
+        } catch (e) {
+          return { title: "Live", link };
+        }
+      })();
+      if (!item.link || !/^https?:\/\//i.test(item.link)) {
+        console.warn("[liveM3u] invalid stream URL");
+        return [];
       }
-    })();
-    return item.link ? [{ server: item.title || "Live", link: item.link, type: /\.mpd($|\?)/i.test(item.link) ? "mpd" : /\.m3u8($|\?)/i.test(item.link) ? "m3u8" : "mp4", headers: { Referer: new URL(item.link).origin + "/" } }] : [];
+      const type = /\.mpd(?:$|[?#])/i.test(item.link) ? "mpd" : /\.m3u8(?:$|[?#])/i.test(item.link) ? "m3u8" : "mp4";
+      let referer = "";
+      try {
+        referer = new URL(item.link).origin + "/";
+      } catch (e) {
+      }
+      return [{ server: item.title || "Live", link: item.link, type, headers: __spreadProps(__spreadValues({}, providerContext.commonHeaders || {}), { Referer: referer }) }];
+    } catch (error) {
+      console.warn("[liveM3u] stream resolution failed:", (error == null ? void 0 : error.message) || error);
+      return [];
+    }
   });
 }
 function getEpisodes() {
@@ -128,9 +185,35 @@ function getEpisodes() {
     return [];
   });
 }
+var DEFAULT_HEADERS, isHtml, isM3u, attribute, extinfTitle, encodePost;
 var init_liveM3u = __esm({
   "providers/liveM3u.ts"() {
     "use strict";
+    DEFAULT_HEADERS = {
+      Accept: "application/x-mpegURL, audio/mpegurl, text/plain, */*",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+    };
+    isHtml = (body, contentType) => /text\/html/i.test(contentType || "") || /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(body);
+    isM3u = (body) => /^\s*#EXTM3U\b/i.test(body);
+    attribute = (line, name) => {
+      var _a, _b;
+      const quoted = line.match(new RegExp("(?:^|\\s)" + name + `\\s*=\\s*["']([^"']*)["']`, "i"));
+      if (quoted) return quoted[1].trim();
+      return ((_b = (_a = line.match(new RegExp("(?:^|\\s)" + name + "\\s*=\\s*([^\\s,]+)", "i"))) == null ? void 0 : _a[1]) == null ? void 0 : _b.trim()) || "";
+    };
+    extinfTitle = (line) => {
+      let quote = "";
+      for (let index = 0; index < line.length; index++) {
+        const char = line[index];
+        if ((char === '"' || char === "'") && (!quote || quote === char)) {
+          quote = quote ? "" : char;
+        } else if (char === "," && !quote) {
+          return line.slice(index + 1).trim();
+        }
+      }
+      return "";
+    };
+    encodePost = (post) => __spreadProps(__spreadValues({}, post), { link: JSON.stringify({ title: post.title, link: post.link, image: post.image }) });
   }
 });
 
@@ -145,7 +228,14 @@ var init_catalog = __esm({
   "providers/CricfyProvider/catalog.ts"() {
     "use strict";
     init_liveM3u();
-    catalog = makeCatalog({ name: "Cricfy", url: "https://playlist-storage.pages.dev/PLAYLIST/freelivesports.m3u", fallback: ["https://raw.githubusercontent.com/FunctionError/PiratesTv/refs/heads/main/combined_playlist.m3u"] });
+    catalog = makeCatalog({
+      name: "Cricfy",
+      url: "https://playlist-storage.pages.dev/PLAYLIST/freelivesports.m3u",
+      fallback: [
+        "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/us.m3u",
+        "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
+      ]
+    });
     genres = [];
   }
 });
@@ -161,7 +251,14 @@ var init_posts = __esm({
   "providers/CricfyProvider/posts.ts"() {
     "use strict";
     init_liveM3u();
-    source = { name: "Cricfy", url: "https://playlist-storage.pages.dev/PLAYLIST/freelivesports.m3u", fallback: ["https://raw.githubusercontent.com/FunctionError/PiratesTv/refs/heads/main/combined_playlist.m3u"] };
+    source = {
+      name: "Cricfy",
+      url: "https://playlist-storage.pages.dev/PLAYLIST/freelivesports.m3u",
+      fallback: [
+        "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/us.m3u",
+        "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
+      ]
+    };
     getPosts = makePosts(source);
     getSearchPosts = makeSearch(source);
   }

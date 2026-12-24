@@ -592,7 +592,8 @@ function getStream(_0) {
       const fallback = [...starts, ...gates].slice(0, 4);
       return yield Promise.all(fallback.map((row) => classify(row.target, page.url, row.label)));
     } catch (error) {
-      throwProviderError("MoviesWood", "stream", error);
+      console.warn("MoviesWood stream extraction failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "MoviesWood Embed", link, type: "iframe" }];
     }
   });
 }
@@ -600,7 +601,6 @@ var isStartLink, isDownloadGate;
 var init_stream = __esm({
   "providers/movieswood/stream.ts"() {
     "use strict";
-    init_providerErrors();
     init_httpMedia();
     init_posts();
     isStartLink = (url) => /download-start\.php/i.test(url);

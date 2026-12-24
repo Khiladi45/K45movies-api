@@ -213,31 +213,133 @@ var init_meta = __esm({
   }
 });
 
+// providers/1tamilmv/utils.ts
+var unpackPacked, playerSourceFrom;
+var init_utils = __esm({
+  "providers/1tamilmv/utils.ts"() {
+    "use strict";
+    unpackPacked = (html) => {
+      const evalIdx = html.indexOf("eval(function(p,a,c,k");
+      if (evalIdx < 0) return null;
+      const startIdx = html.indexOf("}('", evalIdx);
+      if (startIdx < 0) return null;
+      const tailRe = /',(\d+),(\d+),'([^']*)'\.split\('\|'\)/g;
+      tailRe.lastIndex = startIdx;
+      const tail = tailRe.exec(html);
+      if (!tail || tail.index <= startIdx) return null;
+      const payload = html.slice(startIdx + 3, tail.index);
+      const radix = Number(tail[1]);
+      const count = Number(tail[2]);
+      if (radix < 2 || radix > 36 || count > 2048 || payload.length > 128e3) return null;
+      const words = tail[3].split("|");
+      let result = payload;
+      for (let i = count - 1; i >= 0; i--) {
+        const token = i.toString(radix);
+        if (!words[i]) continue;
+        result = result.replace(new RegExp(`\\b${token}\\b`, "g"), () => words[i]);
+      }
+      return result;
+    };
+    playerSourceFrom = (unpacked) => {
+      const file = unpacked.match(/(?:file|src)\s*:\s*["']([^"']*(?:\.m3u8|\.mp4|\.mkv)[^"']*)["']/i);
+      return file ? file[1] : null;
+    };
+  }
+});
+
 // providers/play4u/stream.ts
 var stream_exports = {};
 __export(stream_exports, {
   getStream: () => getStream
 });
+function scriptSources(html) {
+  const values = /* @__PURE__ */ new Set();
+  const add = (value) => {
+    if (!value) return;
+    const decoded = value.replace(/\\\//g, "/").replace(/&amp;/g, "&");
+    if (/^https?:\/\//i.test(decoded) && /\.(?:m3u8|mp4|mpd)(?:[?#]|$)/i.test(decoded)) values.add(decoded);
+  };
+  for (const match of html.matchAll(/(?:file|source|src|hls|url)\s*[:=]\s*["']([^"']+)["']/gi)) add(match[1]);
+  for (const match of html.matchAll(/https?:\/\/[^"'\s<>]+\.(?:m3u8|mp4|mpd)(?:\?[^"'\s<>]*)?/gi)) add(match[0]);
+  const unpacked = unpackPacked(html);
+  if (unpacked) add(playerSourceFrom(unpacked));
+  return [...values];
+}
 function getStream(_0) {
-  return __async(this, arguments, function* ({ link, signal, providerContext }) {
-    const res = yield providerContext.axios.get(link, { signal, headers: __spreadProps(__spreadValues({}, providerContext.commonHeaders), { Referer: link }) });
-    const $ = providerContext.cheerio.load(res.data || "");
-    const out = [];
-    $("video source, video[src], source[src]").each((_, el) => {
-      const src = $(el).attr("src");
-      if (src) out.push({ server: "Play4u", link: new URL(src, link).href, type: /\.m3u8/i.test(src) ? "m3u8" : "mp4" });
+  return __async(this, arguments, function* ({
+    link,
+    signal,
+    providerContext
+  }) {
+    const { axios, cheerio, commonHeaders } = providerContext;
+    const request = (url, referer) => axios.get(url, {
+      signal,
+      timeout: 15e3,
+      headers: __spreadProps(__spreadValues({}, commonHeaders), { Referer: referer })
     });
-    $("iframe[src]").each((_, el) => {
-      const src = $(el).attr("src");
-      if (src) out.push({ server: "Play4u Embed", link: new URL(src, link).href, type: "iframe" });
-    });
-    if (out.length === 0 && /\/video\//i.test(link)) out.push({ server: "Play4u Embed", link, type: "iframe" });
-    return out;
+    try {
+      const page = yield request(link, link);
+      const html = typeof page.data === "string" ? page.data : String(page.data || "");
+      const $ = cheerio.load(html);
+      const out = [];
+      const seen = /* @__PURE__ */ new Set();
+      const addMedia = (src, referer, server) => {
+        const value = absolute(src, referer);
+        if (!/^https?:\/\//i.test(value) || seen.has(value)) return;
+        seen.add(value);
+        out.push({ server, link: value, type: mediaType(value), headers: __spreadProps(__spreadValues({}, commonHeaders), { Referer: referer }) });
+      };
+      $("video source[src], video[src], source[src]").each((_i, el) => {
+        addMedia($(el).attr("src") || "", link, "Play4u");
+      });
+      const iframeUrls = [];
+      $("iframe[src], iframe[data-src], [data-iframe]").each((_i, el) => {
+        const src = $(el).attr("src") || $(el).attr("data-src") || $(el).attr("data-iframe") || "";
+        if (src) iframeUrls.push(absolute(src, link));
+      });
+      const primaryIframe = iframeUrls[0];
+      for (const src of scriptSources(html)) addMedia(src, link, "Play4u");
+      for (const iframe of iframeUrls.slice(0, 3)) {
+        try {
+          const iframeResponse = yield request(iframe, link);
+          const iframeHtml = typeof iframeResponse.data === "string" ? iframeResponse.data : String(iframeResponse.data || "");
+          const iframe$ = cheerio.load(iframeHtml);
+          iframe$("video source[src], video[src], source[src]").each((_i, el) => {
+            addMedia(iframe$(el).attr("src") || "", iframe, "Play4u Embed");
+          });
+          for (const src of scriptSources(iframeHtml)) addMedia(src, iframe, "Play4u Embed");
+        } catch (error) {
+          console.warn("[play4u] iframe resolution failed:", (error == null ? void 0 : error.message) || error);
+        }
+      }
+      if (out.length) return out;
+      const fallback = primaryIframe || link;
+      console.warn("[play4u] no direct media found; returning iframe fallback", fallback);
+      return [{ server: "Play4u Embed", link: fallback, type: "iframe", headers: __spreadProps(__spreadValues({}, commonHeaders), { Referer: link }) }];
+    } catch (error) {
+      console.warn("[play4u] stream extraction failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "Play4u Embed", link, type: "iframe", headers: __spreadProps(__spreadValues({}, commonHeaders), { Referer: link }) }];
+    }
   });
 }
+var absolute, mediaType;
 var init_stream = __esm({
   "providers/play4u/stream.ts"() {
     "use strict";
+    init_utils();
+    absolute = (value, base2) => {
+      try {
+        return new URL(value, base2).href;
+      } catch (e) {
+        return value;
+      }
+    };
+    mediaType = (url) => {
+      const clean = url.split("?")[0].toLowerCase();
+      if (clean.endsWith(".m3u8")) return "m3u8";
+      if (clean.endsWith(".mpd")) return "mpd";
+      return "mp4";
+    };
   }
 });
 

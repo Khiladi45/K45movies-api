@@ -19,7 +19,7 @@ export const getStream = async ({
 }): Promise<Stream[]> => {
   try {
     const streams: Stream[] = [];
-    const payload = (() => {
+    const payload: any = (() => {
       try {
         return JSON.parse(id);
       } catch {
@@ -90,8 +90,11 @@ export const getStream = async ({
       }
     }
 
+    const fallbackLink = [payload.webUrl, payload.link, payload.url]
+      .find((value) => typeof value === "string" && /^https?:\/\//i.test(value));
     if (!tmdbId) {
-      return [];
+      console.warn("autoEmbed: missing TMDB id; returning intermediate iframe fallback");
+      return fallbackLink ? [{ server: "AutoEmbed", link: fallbackLink, type: "iframe" }] : [];
     }
 
     // 1. Fetch skip timings in parallel with stream extraction
@@ -216,6 +219,10 @@ export const getStream = async ({
     });
 
     console.log(`MultiStream resolved ${cleanStreams.length} stream(s)`);
+    if (!cleanStreams.length && fallbackLink) {
+      console.warn("autoEmbed: extractors returned no streams; returning intermediate iframe fallback");
+      return [{ server: "AutoEmbed", link: fallbackLink, type: "iframe" }];
+    }
     return cleanStreams;
   } catch (err) {
     console.error("autoEmbed getStream error:", err);

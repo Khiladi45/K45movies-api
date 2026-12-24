@@ -103,6 +103,68 @@ var init_catalog = __esm({
   }
 });
 
+// providers/getBaseUrl.ts
+function getCache() {
+  var _a;
+  const state = typeof providerGlobal !== "undefined" && providerGlobal ? providerGlobal : globalThis;
+  (_a = state.__vegaProviderBaseUrlCache__) != null ? _a : state.__vegaProviderBaseUrlCache__ = { expiresAt: 0 };
+  return state.__vegaProviderBaseUrlCache__;
+}
+function fetchProviderUrls() {
+  return __async(this, null, function* () {
+    const cache = getCache();
+    if (cache.data && Date.now() < cache.expiresAt) {
+      return cache.data;
+    }
+    if (cache.request) {
+      return cache.request;
+    }
+    const request = fetch(urlsEndpoint).then((response) => __async(null, null, function* () {
+      if (!response.ok) {
+        throw new Error(`URL configuration request failed: ${response.status}`);
+      }
+      const data = yield response.json();
+      console.log("Fetched provider URL configuration");
+      cache.data = data;
+      cache.expiresAt = Date.now() + cacheTtl;
+      return data;
+    })).catch((error) => {
+      if (cache.data) {
+        console.warn("Using stale provider URL configuration", error);
+        return cache.data;
+      }
+      throw error;
+    }).finally(() => {
+      cache.request = void 0;
+    });
+    Object.defineProperty(cache, "request", {
+      configurable: true,
+      enumerable: false,
+      value: request,
+      writable: true
+    });
+    return request;
+  });
+}
+var urlsEndpoint, cacheTtl, getBaseUrl;
+var init_getBaseUrl = __esm({
+  "providers/getBaseUrl.ts"() {
+    "use strict";
+    urlsEndpoint = "https://raw.githubusercontent.com/Khiladi45/K45movies-api/main/urls.json";
+    cacheTtl = 60 * 60 * 1e3;
+    getBaseUrl = (providerValue) => __async(null, null, function* () {
+      var _a, _b;
+      try {
+        const providerUrls = yield fetchProviderUrls();
+        return (_b = (_a = providerUrls[providerValue]) == null ? void 0 : _a.url) != null ? _b : "";
+      } catch (error) {
+        console.error(`Error fetching baseUrl: ${providerValue}`, error);
+        throw error;
+      }
+    });
+  }
+});
+
 // providers/1flex/posts.ts
 var posts_exports = {};
 __export(posts_exports, {
@@ -118,13 +180,14 @@ function tmdb(axios, path, params, signal) {
     return response.data || {};
   });
 }
-var TMDB_BASE, TMDB_KEY, SITE_BASE, getPosts, getSearchPosts;
+var TMDB_BASE, TMDB_KEY, SITE_FALLBACK, getPosts, getSearchPosts;
 var init_posts = __esm({
   "providers/1flex/posts.ts"() {
     "use strict";
+    init_getBaseUrl();
     TMDB_BASE = "https://api.themoviedb.org/3";
     TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
-    SITE_BASE = "https://1flextv.org";
+    SITE_FALLBACK = "https://1flextv.org";
     getPosts = function(_0) {
       return __async(this, arguments, function* ({
         filter,
@@ -134,6 +197,7 @@ var init_posts = __esm({
         providerContext
       }) {
         const { axios } = providerContext;
+        const siteBase = ((yield getBaseUrl("1flex").catch(() => "")) || SITE_FALLBACK).replace(/\/+$/, "");
         const cleanFilter = filter ? filter.startsWith("/") ? filter : `/${filter}` : "/discover/movie?sort_by=popularity.desc&vote_count.gte=500";
         const results = cleanFilter.includes("tv") ? (yield tmdb(axios, "/trending/tv/week", { page }, signal)).results || [] : (yield tmdb(axios, "/trending/all/week", { page }, signal)).results || [];
         return results.filter((item) => {
@@ -150,7 +214,7 @@ var init_posts = __esm({
           const image = item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : "";
           return {
             title,
-            link: `${SITE_BASE}/play?id=${item.id}&type=${mediaType}`,
+            link: `${siteBase}/play?id=${item.id}&type=${mediaType}`,
             image,
             tag: mediaType.toUpperCase(),
             cornerTag: item.vote_average ? Number(item.vote_average).toFixed(1) : void 0
@@ -167,6 +231,7 @@ var init_posts = __esm({
         providerContext
       }) {
         const { axios } = providerContext;
+        const siteBase = ((yield getBaseUrl("1flex").catch(() => "")) || SITE_FALLBACK).replace(/\/+$/, "");
         const results = (yield tmdb(axios, "/search/multi", { query: searchQuery, page, include_adult: false }, signal)).results || [];
         return results.filter((item) => item.media_type === "movie" || item.media_type === "tv").map((item) => {
           const isMovie = item.media_type === "movie";
@@ -175,7 +240,7 @@ var init_posts = __esm({
           const image = item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : "";
           return {
             title,
-            link: `${SITE_BASE}/play?id=${item.id}&type=${mediaType}`,
+            link: `${siteBase}/play?id=${item.id}&type=${mediaType}`,
             image,
             tag: mediaType.toUpperCase(),
             cornerTag: item.vote_average ? Number(item.vote_average).toFixed(1) : void 0

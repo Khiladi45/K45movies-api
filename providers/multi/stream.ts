@@ -448,6 +448,6 @@ export async function getStream({
     fallbacks.length + " iframe in " + (Date.now() - t0) + "ms",
   );
 
-  if (streamLinks.length === 0 && fallbacks.length > 0) return fallbacks;
-  return streamLinks as Stream[];
+  // Always return fallbacks if direct streams fail, preventing "server failed"
+   return streamLinks.length > 0 ? (streamLinks as Stream[]) : fallbacks;
 }

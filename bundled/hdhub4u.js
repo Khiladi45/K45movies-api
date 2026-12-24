@@ -1046,9 +1046,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers, providerContex
   return __async(this, null, function* () {
     var _a, _b, _c, _d, _e, _f, _g;
     try {
-      if (!headers["Cookie"]) {
-        headers["Cookie"] = "ext_name=ojplmecpdpgccookcobabopnaifgidhf; xla=s4t; cf_clearance=woQrFGXtLfmEMBEiGUsVHrUBMT8s3cmguIzmMjmvpkg-1770053679-1.2.1.1-xBrQdciOJsweUF6F2T_OtH6jmyanN_TduQ0yslc_XqjU6RcHSxI7.YOKv6ry7oYo64868HYoULnVyww536H2eVI3R2e4wKzsky6abjPdfQPxqpUaXjxfJ02o6jl3_Vkwr4uiaU7Wy596Vdst3y78HXvVmKdIohhtPvp.vZ9_L7wvWdce0GRixjh_6JiqWmWMws46hwEt3hboaS1e1e4EoWCvj5b0M_jVwvSxBOAW5emFzvT3QrnRh4nyYmKDERnY";
-      }
+      headers = __spreadValues({}, headers);
       console.log("hubcloudExtractor", link);
       const baseUrl = link.split("/").slice(0, 3).join("/");
       const streamLinks = [];
@@ -1071,7 +1069,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers, providerContex
               force: true
             });
             if (wafResult.userAgent) headers["User-Agent"] = wafResult.userAgent;
-            headers["Cookie"] = (headers["Cookie"] ? headers["Cookie"] + "; " : "") + wafResult.cookies;
+            headers["Cookie"] = mergeCookies(headers["Cookie"], wafResult.cookies);
             vLinkRes = yield axios(`${link}`, { headers, signal });
           } else {
             console.log(
@@ -1127,7 +1125,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers, providerContex
               force: true
             });
             if (wafResult.userAgent) headers["User-Agent"] = wafResult.userAgent;
-            headers["Cookie"] = (headers["Cookie"] ? headers["Cookie"] + "; " : "") + wafResult.cookies;
+            headers["Cookie"] = mergeCookies(headers["Cookie"], wafResult.cookies);
             const retryRes = yield axios.get(vcloudLink, { headers, signal });
             vcloudText = retryRes.data;
           } else {
@@ -1136,10 +1134,11 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers, providerContex
         }
       }
       const $ = cheerio.load(vcloudText);
-      const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary");
+      const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary,.btn,.download-btn,a[href]");
       for (const element of linkClass) {
         const itm = $(element);
-        let link2 = itm.attr("href") || "";
+        let link2 = itm.attr("href") || itm.attr("data-url") || itm.attr("data-href") || "";
+        if (!/^https?:\/\//i.test(link2)) link2 = absoluteHref(link2, vcloudLink || link2);
         switch (true) {
           case (link2 == null ? void 0 : link2.includes("pixeld")):
             console.log("Pixeldrain link found:", link2);
@@ -1285,18 +1284,23 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers, providerContex
         }
       };
       streamLinks.sort((a, b) => getPriority(a.server) - getPriority(b.server));
+      if (!streamLinks.length) {
+        const fallback = genericCandidates(vcloudText || vLinkText, $, baseUrl)[0] || link;
+        console.warn("hubcloudExtractor: no direct stream found; returning iframe fallback", fallback);
+        return [{ server: "HubCloud Embed", link: fallback, type: "iframe" }];
+      }
       console.log("streamLinks", streamLinks);
       return streamLinks;
     } catch (error) {
-      throwProviderError("HubCloud", `extract ${link}`, error);
+      console.warn("hubcloudExtractor failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "HubCloud Embed", link, type: "iframe" }];
     }
   });
 }
-var hubcloudDecode, extractUrlFromScript, getPixelDrainUrl, getRedirectedPixelDrainUrl;
+var hubcloudDecode, extractUrlFromScript, getPixelDrainUrl, getRedirectedPixelDrainUrl, mergeCookies, absoluteHref, genericCandidates;
 var init_hubcloud = __esm({
   "providers/extractors/hubcloud.ts"() {
     "use strict";
-    init_providerErrors();
     init_gofile();
     hubcloudDecode = function(value) {
       if (value === void 0) {
@@ -1331,6 +1335,34 @@ var init_hubcloud = __esm({
       }
       return "";
     };
+    mergeCookies = (current, next) => {
+      var _a;
+      const values = `${current || ""}; ${next || ""}`.split(";").map((part) => part.trim()).filter(Boolean);
+      const seen = /* @__PURE__ */ new Map();
+      for (const value of values) {
+        const name = (_a = value.split("=", 1)[0]) == null ? void 0 : _a.trim();
+        if (name) seen.set(name, value);
+      }
+      return [...seen.values()].join("; ");
+    };
+    absoluteHref = (href, base) => {
+      try {
+        return new URL(href, base).href;
+      } catch (e) {
+        return href;
+      }
+    };
+    genericCandidates = (html, $, base) => {
+      const found = /* @__PURE__ */ new Set();
+      $("a[href], button[data-url], [data-href]").each((_i, el) => {
+        const value = $(el).attr("href") || $(el).attr("data-url") || $(el).attr("data-href") || "";
+        const url = absoluteHref(value, base);
+        if (/hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage/i.test(url)) found.add(url);
+      });
+      const matches = html.match(/https?:\/\/[^"'\s<>]*(?:hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage)[^"'\s<>]*/gi) || [];
+      matches.forEach((url) => found.add(url.replace(/&amp;/g, "&")));
+      return [...found];
+    };
   }
 });
 
@@ -1349,6 +1381,21 @@ function rot13(str) {
       (charCode - baseCharCode + 13) % 26 + baseCharCode
     );
   });
+}
+function genericMediaLinks($, html, base) {
+  const links = /* @__PURE__ */ new Set();
+  const add = (value) => {
+    try {
+      const url = new URL(value, base).href;
+      if (/r2\.dev|hubcloud|gdflix/i.test(url)) links.add(url);
+    } catch (e) {
+    }
+  };
+  $("a[href], [data-href], [data-url]").each((_i, el) => {
+    add($(el).attr("href") || $(el).attr("data-href") || $(el).attr("data-url") || "");
+  });
+  for (const value of html.match(/https?:\/\/[^"'\s<>]*(?:r2\.dev|hubcloud|gdflix)[^"'\s<>]*/gi) || []) add(value);
+  return [...links];
 }
 function decodeString(encryptedString) {
   if (!encryptedString) return null;
@@ -1370,7 +1417,7 @@ function getStream(_0) {
     providerContext,
     isDownload
   }) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c;
     const { axios, cheerio, commonHeaders: headers } = providerContext;
     let hubdriveLink = "";
     if (link.includes("hubcloud") || link.includes("/drive/")) {
@@ -1396,7 +1443,7 @@ function getStream(_0) {
       try {
         const res = yield axios.get(currentLink, { headers, signal });
         text = res.data || "";
-        const reurlMatch = text.match(/var\s+reurl\s*=\s*["']([^"']+)["']/i);
+        const reurlMatch = text.match(/(?:var|let|const)\s+reurl\s*=\s*["']([^"']+)["']/i) || text.match(/reurl\s*[:=]\s*["']([^"']+)["']/i);
         if (reurlMatch) {
           currentLink = reurlMatch[1];
           const res2 = yield axios.get(currentLink, {
@@ -1405,7 +1452,7 @@ function getStream(_0) {
           });
           text = res2.data || "";
         }
-        const encryptedString = (_c = (_b = (_a = text.split("s('o','")) == null ? void 0 : _a[1]) == null ? void 0 : _b.split("',180")) == null ? void 0 : _c[0];
+        const encryptedString = (_a = text.match(/s\(\s*["']o["']\s*,\s*["']([^"']+)["']/i)) == null ? void 0 : _a[1];
         if (encryptedString) {
           const decoded = decodeString(encryptedString);
           if (decoded == null ? void 0 : decoded.o) {
@@ -1423,7 +1470,8 @@ function getStream(_0) {
       } catch (e) {
       }
       const $ = cheerio.load(text);
-      const directR2 = $('a[href*="r2.dev"]').attr("href");
+      const genericLinks = genericMediaLinks($, text, currentLink);
+      const directR2 = $('a[href*="r2.dev"]').attr("href") || genericLinks.find((value) => /r2\.dev/i.test(value));
       if (directR2) {
         return [
           {
@@ -1453,7 +1501,10 @@ function getStream(_0) {
         Unknown: 0
       };
       driveLinks.sort((a, b) => qualityOrder[b.quality] - qualityOrder[a.quality]);
-      hubdriveLink = ((_d = driveLinks[0]) == null ? void 0 : _d.link) || ((_e = text.match(/href="(https:\/\/hubcloud\.[^\/]+\/drive\/[^"]+)"/)) == null ? void 0 : _e[1]) || "";
+      hubdriveLink = ((_b = driveLinks[0]) == null ? void 0 : _b.link) || genericLinks.find((value) => /hubcloud|gdflix/i.test(value)) || "";
+      if (!hubdriveLink && genericLinks.length) {
+        return genericLinks.map((value) => ({ server: "HDHub4u Fallback", link: value, type: "iframe" }));
+      }
       if (!hubdriveLink && (currentLink.includes("hubcloud") || currentLink.includes("hubdrive"))) {
         hubdriveLink = currentLink;
       }
@@ -1465,13 +1516,17 @@ function getStream(_0) {
       }
     }
     let hubcloudLink = hubdriveLink;
+    if (!hubcloudLink) {
+      console.warn("HDHub4U: no intermediate link found; returning original iframe fallback");
+      return [{ server: "HDHub4U Embed", link, type: "iframe" }];
+    }
     try {
       if (hubdriveLink) {
         const hubdriveLinkRes = yield axios.get(hubdriveLink, { headers, signal });
         const hubcloudText = hubdriveLinkRes.data;
-        hubcloudLink = ((_f = hubcloudText.match(
+        hubcloudLink = ((_c = hubcloudText.match(
           /<META HTTP-EQUIV="refresh" content="0; url=([^"]+)">/i
-        )) == null ? void 0 : _f[1]) || hubdriveLink;
+        )) == null ? void 0 : _c[1]) || hubdriveLink;
       }
     } catch (error) {
     }
@@ -1487,7 +1542,8 @@ function getStream(_0) {
         "hdhub4u"
       );
     } catch (error) {
-      throwProviderError("HDHub4u", "stream", error);
+      console.warn("HDHub4U stream extraction failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "HDHub4U Embed", link, type: "iframe" }];
     }
   });
 }
@@ -1496,7 +1552,6 @@ var init_stream = __esm({
   "providers/hdhub4u/stream.ts"() {
     "use strict";
     init_hubcloud();
-    init_providerErrors();
     safeAtob = (str) => {
       try {
         return atob(str);

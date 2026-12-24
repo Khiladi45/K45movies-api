@@ -190,7 +190,7 @@ export async function getStream({
     // Topic URL: collect every [W] watch embed and DIRECT LINK, then resolve.
     if (isTopicUrl(link)) {
       const topic = await fetchHtml(axios, link, headers, signal);
-      const $ = cheerio.load(topic.html, { xml: { xmlMode: false } });
+      const $ = cheerio.load(topic.html);
       const watchUrls: string[] = [];
       const directUrls: string[] = [];
       $("div[data-role=commentContent] a[href]").each((_i, el) => {

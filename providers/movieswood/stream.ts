@@ -1,5 +1,4 @@
 import type { ProviderContext, Stream } from "../types";
-import { throwProviderError } from "../providerErrors";
 import { followHeadRedirects, httpUrl, mediaExtension, probeMedia, qualityFrom } from "../extractors/httpMedia";
 import { absorbCookies as absorbStartCookies, CookieJar, loadMovieswoodPage, movieswoodBaseUrl } from "./posts";
 
@@ -163,6 +162,7 @@ export async function getStream({
     const fallback = [...starts, ...gates].slice(0, 4);
     return await Promise.all(fallback.map((row) => classify(row.target, page.url, row.label)));
   } catch (error) {
-    throwProviderError("MoviesWood", "stream", error);
+    console.warn("MoviesWood stream extraction failed; returning iframe fallback:", (error as any)?.message || error);
+    return [{ server: "MoviesWood Embed", link, type: "iframe" }];
   }
 }

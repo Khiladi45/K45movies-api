@@ -84,7 +84,7 @@ export const getPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
   const headers = commonHeaders || {};
   const path = filter && filter !== "/" ? filter : "/movies";
   const url = withPage(
@@ -113,7 +113,7 @@ export const getSearchPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const { axios, cheerio, commonHeaders } = providerContext;
-  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://hdmovies.life";
+  const baseUrl = (await getBaseUrl("hdmovieslife")) || "https://moviehub.beer";
   const headers = commonHeaders || {};
   const query = cleanText(searchQuery);
   if (!query) return [];

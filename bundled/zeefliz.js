@@ -831,12 +831,10 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
   return __async(this, null, function* () {
     var _a, _b, _c, _d, _e, _f, _g;
     try {
-      if (!headers3["Cookie"]) {
-        headers3["Cookie"] = "ext_name=ojplmecpdpgccookcobabopnaifgidhf; xla=s4t; cf_clearance=woQrFGXtLfmEMBEiGUsVHrUBMT8s3cmguIzmMjmvpkg-1770053679-1.2.1.1-xBrQdciOJsweUF6F2T_OtH6jmyanN_TduQ0yslc_XqjU6RcHSxI7.YOKv6ry7oYo64868HYoULnVyww536H2eVI3R2e4wKzsky6abjPdfQPxqpUaXjxfJ02o6jl3_Vkwr4uiaU7Wy596Vdst3y78HXvVmKdIohhtPvp.vZ9_L7wvWdce0GRixjh_6JiqWmWMws46hwEt3hboaS1e1e4EoWCvj5b0M_jVwvSxBOAW5emFzvT3QrnRh4nyYmKDERnY";
-      }
+      headers3 = __spreadValues({}, headers3);
       console.log("hubcloudExtractor", link);
       const baseUrl = link.split("/").slice(0, 3).join("/");
-      const streamLinks2 = [];
+      const streamLinks = [];
       const openWebView = providerContext == null ? void 0 : providerContext.openWebView;
       let vLinkRes;
       try {
@@ -856,7 +854,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
               force: true
             });
             if (wafResult.userAgent) headers3["User-Agent"] = wafResult.userAgent;
-            headers3["Cookie"] = (headers3["Cookie"] ? headers3["Cookie"] + "; " : "") + wafResult.cookies;
+            headers3["Cookie"] = mergeCookies(headers3["Cookie"], wafResult.cookies);
             vLinkRes = yield axios(`${link}`, { headers: headers3, signal });
           } else {
             console.log(
@@ -875,8 +873,8 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
         const gfHref = $vLink(el).attr("href");
         if (gfHref) {
           const gfStream = yield resolveGofileLink(gfHref, axios, providerContext);
-          if (gfStream && !streamLinks2.some((s) => s.link === gfStream.link)) {
-            streamLinks2.push(gfStream);
+          if (gfStream && !streamLinks.some((s) => s.link === gfStream.link)) {
+            streamLinks.push(gfStream);
           }
         }
       }
@@ -888,8 +886,8 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
       }
       if (vcloudLink == null ? void 0 : vcloudLink.includes("gofile.io")) {
         const gfStream = yield resolveGofileLink(vcloudLink, axios, providerContext);
-        if (gfStream && !streamLinks2.some((s) => s.link === gfStream.link)) {
-          streamLinks2.push(gfStream);
+        if (gfStream && !streamLinks.some((s) => s.link === gfStream.link)) {
+          streamLinks.push(gfStream);
         }
       }
       let vcloudText = "";
@@ -912,7 +910,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
               force: true
             });
             if (wafResult.userAgent) headers3["User-Agent"] = wafResult.userAgent;
-            headers3["Cookie"] = (headers3["Cookie"] ? headers3["Cookie"] + "; " : "") + wafResult.cookies;
+            headers3["Cookie"] = mergeCookies(headers3["Cookie"], wafResult.cookies);
             const retryRes = yield axios.get(vcloudLink, { headers: headers3, signal });
             vcloudText = retryRes.data;
           } else {
@@ -921,10 +919,11 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
         }
       }
       const $ = cheerio.load(vcloudText);
-      const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary");
+      const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary,.btn,.download-btn,a[href]");
       for (const element of linkClass) {
         const itm = $(element);
-        let link2 = itm.attr("href") || "";
+        let link2 = itm.attr("href") || itm.attr("data-url") || itm.attr("data-href") || "";
+        if (!/^https?:\/\//i.test(link2)) link2 = absoluteHref(link2, vcloudLink || link2);
         switch (true) {
           case (link2 == null ? void 0 : link2.includes("pixeld")):
             console.log("Pixeldrain link found:", link2);
@@ -944,10 +943,10 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
               const baseUrl2 = link2.split("/").slice(0, -2).join("/");
               link2 = `${baseUrl2}/api/file/${token}?download`;
             }
-            streamLinks2.push({ server: "Pixeldrain", link: link2, type: "mkv" });
+            streamLinks.push({ server: "Pixeldrain", link: link2, type: "mkv" });
             break;
           case ((link2 == null ? void 0 : link2.includes(".dev")) && !(link2 == null ? void 0 : link2.includes("/?id="))):
-            streamLinks2.push({ server: "CF Worker", link: link2, type: "mkv" });
+            streamLinks.push({ server: "CF Worker", link: link2, type: "mkv" });
             break;
           case ((link2 == null ? void 0 : link2.includes("hubcloud")) || (link2 == null ? void 0 : link2.includes("/?id="))):
             try {
@@ -998,7 +997,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
               if (newLink.includes("?link=")) {
                 newLink = newLink.split("?link=")[1] || newLink;
               }
-              streamLinks2.push({
+              streamLinks.push({
                 server: "GDrive (download only)",
                 link: newLink,
                 type: "mkv"
@@ -1010,21 +1009,21 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
           case (link2 == null ? void 0 : link2.includes("gofile.io")):
             try {
               const gfStream = yield resolveGofileLink(link2, axios, providerContext);
-              if (gfStream && !streamLinks2.some((s) => s.link === gfStream.link)) {
-                streamLinks2.push(gfStream);
+              if (gfStream && !streamLinks.some((s) => s.link === gfStream.link)) {
+                streamLinks.push(gfStream);
               }
             } catch (error) {
               console.log("hubcloudExtractor error in gofile link: ", error);
             }
             break;
           case (link2 == null ? void 0 : link2.includes("cloudflarestorage")):
-            streamLinks2.push({ server: "CF Storage", link: link2, type: "mkv" });
+            streamLinks.push({ server: "CF Storage", link: link2, type: "mkv" });
             break;
           case ((link2 == null ? void 0 : link2.includes("fastdl")) || (link2 == null ? void 0 : link2.includes("fsl."))):
-            streamLinks2.push({ server: "FastDl", link: link2, type: "mkv" });
+            streamLinks.push({ server: "FastDl", link: link2, type: "mkv" });
             break;
           case (link2.includes("hubcdn") && !link2.includes("/?id=")):
-            streamLinks2.push({
+            streamLinks.push({
               server: "HubCdn",
               link: link2,
               type: "mkv"
@@ -1033,7 +1032,7 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
           default:
             if ((link2 == null ? void 0 : link2.includes(".mkv")) || (link2 == null ? void 0 : link2.includes("?token="))) {
               const serverName = "CF Worker";
-              streamLinks2.push({ server: serverName, link: link2, type: "mkv" });
+              streamLinks.push({ server: serverName, link: link2, type: "mkv" });
             }
             break;
         }
@@ -1069,19 +1068,24 @@ function hubcloudExtractor(link, signal, axios, cheerio, headers3, providerConte
           return 10;
         }
       };
-      streamLinks2.sort((a, b) => getPriority(a.server) - getPriority(b.server));
-      console.log("streamLinks", streamLinks2);
-      return streamLinks2;
+      streamLinks.sort((a, b) => getPriority(a.server) - getPriority(b.server));
+      if (!streamLinks.length) {
+        const fallback = genericCandidates(vcloudText || vLinkText, $, baseUrl)[0] || link;
+        console.warn("hubcloudExtractor: no direct stream found; returning iframe fallback", fallback);
+        return [{ server: "HubCloud Embed", link: fallback, type: "iframe" }];
+      }
+      console.log("streamLinks", streamLinks);
+      return streamLinks;
     } catch (error) {
-      throwProviderError("HubCloud", `extract ${link}`, error);
+      console.warn("hubcloudExtractor failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "HubCloud Embed", link, type: "iframe" }];
     }
   });
 }
-var hubcloudDecode, extractUrlFromScript, getPixelDrainUrl, getRedirectedPixelDrainUrl;
+var hubcloudDecode, extractUrlFromScript, getPixelDrainUrl, getRedirectedPixelDrainUrl, mergeCookies, absoluteHref, genericCandidates;
 var init_hubcloud = __esm({
   "providers/extractors/hubcloud.ts"() {
     "use strict";
-    init_providerErrors();
     init_gofile();
     hubcloudDecode = function(value) {
       if (value === void 0) {
@@ -1116,6 +1120,34 @@ var init_hubcloud = __esm({
       }
       return "";
     };
+    mergeCookies = (current, next) => {
+      var _a;
+      const values = `${current || ""}; ${next || ""}`.split(";").map((part) => part.trim()).filter(Boolean);
+      const seen = /* @__PURE__ */ new Map();
+      for (const value of values) {
+        const name = (_a = value.split("=", 1)[0]) == null ? void 0 : _a.trim();
+        if (name) seen.set(name, value);
+      }
+      return [...seen.values()].join("; ");
+    };
+    absoluteHref = (href, base) => {
+      try {
+        return new URL(href, base).href;
+      } catch (e) {
+        return href;
+      }
+    };
+    genericCandidates = (html, $, base) => {
+      const found = /* @__PURE__ */ new Set();
+      $("a[href], button[data-url], [data-href]").each((_i, el) => {
+        const value = $(el).attr("href") || $(el).attr("data-url") || $(el).attr("data-href") || "";
+        const url = absoluteHref(value, base);
+        if (/hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage/i.test(url)) found.add(url);
+      });
+      const matches = html.match(/https?:\/\/[^"'\s<>]*(?:hubcloud|hubcdn|gdflix|r2\.dev|pixeldrain|gofile|fastdl|cloudflarestorage)[^"'\s<>]*/gi) || [];
+      matches.forEach((url) => found.add(url.replace(/&amp;/g, "&")));
+      return [...found];
+    };
   }
 });
 
@@ -1129,7 +1161,7 @@ function zcloudExtractor(link, signal, axios, cheerio, headers3, providerContext
       }
       console.log("zcloudExtractor", link);
       const baseUrl = link.split("/").slice(0, 3).join("/");
-      const streamLinks2 = [];
+      const streamLinks = [];
       const openWebView = providerContext == null ? void 0 : providerContext.openWebView;
       let vLinkRes;
       try {
@@ -1278,10 +1310,10 @@ function zcloudExtractor(link, signal, axios, cheerio, headers3, providerContext
               const baseUrl2 = link2.split("/").slice(0, -2).join("/");
               link2 = `${baseUrl2}/api/file/${token}?download`;
             }
-            streamLinks2.push({ server: "Pixeldrain", link: link2, type: "mkv" });
+            streamLinks.push({ server: "Pixeldrain", link: link2, type: "mkv" });
             break;
           case ((link2 == null ? void 0 : link2.includes(".dev")) && !(link2 == null ? void 0 : link2.includes("/?id="))):
-            streamLinks2.push({ server: "Cf Worker", link: link2, type: "mkv" });
+            streamLinks.push({ server: "Cf Worker", link: link2, type: "mkv" });
             break;
           case ((link2 == null ? void 0 : link2.includes("hubcloud")) || (link2 == null ? void 0 : link2.includes("/?id="))):
             try {
@@ -1316,7 +1348,7 @@ function zcloudExtractor(link, signal, axios, cheerio, headers3, providerContext
                   newLink = ((_f = newLinkRes2.headers.get("location")) == null ? void 0 : _f.split("?link=")[1]) || newLink;
                 }
               }
-              streamLinks2.push({
+              streamLinks.push({
                 server: "hubcloud",
                 link: newLink,
                 type: "mkv"
@@ -1326,13 +1358,13 @@ function zcloudExtractor(link, signal, axios, cheerio, headers3, providerContext
             }
             break;
           case (link2 == null ? void 0 : link2.includes("cloudflarestorage")):
-            streamLinks2.push({ server: "CfStorage", link: link2, type: "mkv" });
+            streamLinks.push({ server: "CfStorage", link: link2, type: "mkv" });
             break;
           case ((link2 == null ? void 0 : link2.includes("fastdl")) || (link2 == null ? void 0 : link2.includes("fsl."))):
-            streamLinks2.push({ server: "FastDl", link: link2, type: "mkv" });
+            streamLinks.push({ server: "FastDl", link: link2, type: "mkv" });
             break;
           case (link2.includes("hubcdn") && !link2.includes("/?id=")):
-            streamLinks2.push({
+            streamLinks.push({
               server: "HubCdn",
               link: link2,
               type: "mkv"
@@ -1341,13 +1373,13 @@ function zcloudExtractor(link, signal, axios, cheerio, headers3, providerContext
           default:
             if ((link2 == null ? void 0 : link2.includes(".mkv")) || (link2 == null ? void 0 : link2.includes("?token="))) {
               const serverName = ((_h = (_g = link2.match(/^(?:https?:\/\/)?(?:www\.)?([^\/]+)/i)) == null ? void 0 : _g[1]) == null ? void 0 : _h.replace(/\./g, " ")) || "Unknown";
-              streamLinks2.push({ server: serverName, link: link2, type: "mkv" });
+              streamLinks.push({ server: serverName, link: link2, type: "mkv" });
             }
             break;
         }
       }
-      console.log("streamLinks", streamLinks2);
-      return streamLinks2;
+      console.log("streamLinks", streamLinks);
+      return streamLinks;
     } catch (error) {
       throwProviderError("ZCloud", `extract ${link}`, error);
     }
@@ -1397,14 +1429,15 @@ function gdflixExtractor(link, signal, axios, cheerio, headers3, providerContext
             waitForCookie: "cf_clearance"
           });
           wafCookies = wafResult.cookies;
+          if (wafResult.userAgent) headers3["User-Agent"] = wafResult.userAgent;
         } else {
           throw error;
         }
       }
       if (wafCookies) {
-        headers3["Cookie"] = wafCookies;
+        headers3["Cookie"] = mergeCookies2(headers3["Cookie"], wafCookies);
       }
-      const streamLinks2 = [];
+      const streamLinks = [];
       const res = yield axios(`${link}`, { headers: headers3, signal });
       console.log("gdflixExtractor", link);
       const data = res.data;
@@ -1445,19 +1478,19 @@ function gdflixExtractor(link, signal, axios, cheerio, headers3, providerContext
           );
           const resumeBotDownloadData = yield resumeBotDownload.json();
           console.log("resumeBotDownloadData", resumeBotDownloadData.url);
-          streamLinks2.push({
+          streamLinks.push({
             server: "ResumeBot",
             link: resumeBotDownloadData.url,
             type: "mkv"
           });
         } else {
-          const url = baseUrl + resumeDrive;
+          const url = absoluteHref2(resumeDrive, baseUrl);
           const resumeDriveRes = yield axios.get(url, { headers: headers3 });
           const resumeDriveHtml = resumeDriveRes.data;
           const $resumeDrive = cheerio.load(resumeDriveHtml);
-          const resumeLink = $resumeDrive(".btn-success").attr("href");
+          const resumeLink = $resumeDrive(".btn-success,.btn-danger,.btn-primary,a[href*='pixeldrain'],a[href*='r2.dev']").first().attr("href");
           if (resumeLink) {
-            streamLinks2.push({
+            streamLinks.push({
               server: "ResumeCloud",
               link: resumeLink,
               type: "mkv"
@@ -1473,7 +1506,7 @@ function gdflixExtractor(link, signal, axios, cheerio, headers3, providerContext
           if (seed.includes("url=")) {
             const directPart = decodeURIComponent(seed.split("url=")[1]);
             if (directPart && directPart.startsWith("http")) {
-              streamLinks2.push({ server: "Instant Download", link: directPart, type: "mkv" });
+              streamLinks.push({ server: "Instant Download", link: directPart, type: "mkv" });
             }
           }
           try {
@@ -1492,7 +1525,7 @@ function gdflixExtractor(link, signal, axios, cheerio, headers3, providerContext
                 directGoogleUrl = loc;
               }
               if (directGoogleUrl && directGoogleUrl.startsWith("http")) {
-                streamLinks2.push({ server: "Instant Download", link: directGoogleUrl, type: "mkv" });
+                streamLinks.push({ server: "Instant Download", link: directGoogleUrl, type: "mkv" });
               }
             } else if (typeof vRes.data === "string") {
               const upMatch = vRes.data.match(/window\.location\.href\s*=\s*["']([^"']+)["']/);
@@ -1506,12 +1539,12 @@ function gdflixExtractor(link, signal, axios, cheerio, headers3, providerContext
                 });
                 const loc2 = (_g = upRes.headers) == null ? void 0 : _g.location;
                 if (loc2 && loc2.startsWith("http")) {
-                  streamLinks2.push({ server: "Instant Download", link: loc2, type: "mkv" });
+                  streamLinks.push({ server: "Instant Download", link: loc2, type: "mkv" });
                 } else if (typeof upRes.data === "string") {
                   const $up = cheerio.load(upRes.data);
                   const dlBtn = $up("#downloadBtn, a.btn-danger, a.btn-success").attr("href");
                   if (dlBtn && dlBtn.startsWith("http")) {
-                    streamLinks2.push({ server: "Instant Download", link: dlBtn, type: "mkv" });
+                    streamLinks.push({ server: "Instant Download", link: dlBtn, type: "mkv" });
                   }
                 }
               }
@@ -1521,15 +1554,45 @@ function gdflixExtractor(link, signal, axios, cheerio, headers3, providerContext
         }
       } catch (e) {
       }
-      return streamLinks2;
-    } catch (error) {
+      if (!streamLinks.length) {
+        const candidates = [];
+        $drive("a[href], [data-href], [data-url]").each((_i, el) => {
+          const href = $drive(el).attr("href") || $drive(el).attr("data-href") || $drive(el).attr("data-url") || "";
+          const value = absoluteHref2(href, link);
+          if (/gdflix|hubcloud|r2\.dev|pixeldrain|fastdl|gofile/i.test(value)) candidates.push(value);
+        });
+        const regex = data.match(/https?:\/\/[^"'\s<>]*(?:gdflix|hubcloud|r2\.dev|pixeldrain|fastdl|gofile)[^"'\s<>]*/gi) || [];
+        const fallback = candidates[0] || regex[0] || link;
+        console.warn("gdflixExtractor: no direct stream found; returning iframe fallback", fallback);
+        return [{ server: "GDFlix Embed", link: fallback, type: "iframe" }];
+      }
       return streamLinks;
+    } catch (error) {
+      console.warn("gdflixExtractor failed; returning iframe fallback:", (error == null ? void 0 : error.message) || error);
+      return [{ server: "GDFlix Embed", link, type: "iframe" }];
     }
   });
 }
+var mergeCookies2, absoluteHref2;
 var init_gdflix = __esm({
   "providers/extractors/gdflix.ts"() {
     "use strict";
+    mergeCookies2 = (current, next) => {
+      const seen = /* @__PURE__ */ new Map();
+      `${current || ""}; ${next || ""}`.split(";").map((part) => part.trim()).filter(Boolean).forEach((value) => {
+        var _a;
+        const name = (_a = value.split("=", 1)[0]) == null ? void 0 : _a.trim();
+        if (name) seen.set(name, value);
+      });
+      return [...seen.values()].join("; ");
+    };
+    absoluteHref2 = (href, base) => {
+      try {
+        return new URL(href, base).href;
+      } catch (e) {
+        return href;
+      }
+    };
   }
 });
 
@@ -1549,7 +1612,7 @@ function getStream(_0) {
     var _a, _b, _c, _d, _e;
     const { axios, cheerio, commonHeaders, openWebView } = providerContext;
     try {
-      const streamLinks2 = [];
+      const streamLinks = [];
       console.log("dotlink", link);
       if (link.includes("gdflix")) {
         return yield gdflixExtractor(
@@ -1635,7 +1698,7 @@ function getStream(_0) {
                 }
               }
             );
-            streamLinks2.push({
+            streamLinks.push({
               server: "filepress",
               link: (_e = (_d = filepressStreamLink.data) == null ? void 0 : _d.data) == null ? void 0 : _e[0],
               type: "mkv"
@@ -1668,10 +1731,10 @@ function getStream(_0) {
         );
       }
       if (Array.isArray(hubStreams) && hubStreams.length > 0) {
-        streamLinks2.push(...hubStreams);
-        return streamLinks2;
+        streamLinks.push(...hubStreams);
+        return streamLinks;
       }
-      return streamLinks2;
+      return streamLinks;
     } catch (error) {
       throwProviderError("ZeeFliz", "stream", error);
     }

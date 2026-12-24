@@ -67,6 +67,10 @@ var init_catalog = __esm({
   "providers/1tamilmv/catalog.ts"() {
     "use strict";
     catalog = [
+      {
+        title: "Watch Online",
+        filter: "/watch-online/"
+      },
       // Homepage "TOP RELEASES THIS WEEK" widget — the only section whose links
       // ([W] luluvido embeds) are directly streamable.
       {
@@ -301,7 +305,7 @@ function watchWidgetPosts(baseUrl, signal, axios, cheerio, headers) {
     }
     const html = yield fetchText(axios, url, signal, headers);
     if (!html || (signal == null ? void 0 : signal.aborted)) return [];
-    const $ = cheerio.load(html, { xml: { xmlMode: false } });
+    const $ = cheerio.load(html);
     const posts2 = [];
     const seen = /* @__PURE__ */ new Set();
     const topics = /* @__PURE__ */ new Map();
@@ -315,7 +319,14 @@ function watchWidgetPosts(baseUrl, signal, axios, cheerio, headers) {
       if (!/^https?:\/\//i.test(href) || cleanText(anchor.text()) !== "[W]") return;
       const block = anchor.closest("p, div").get(0);
       const topic = topics.get(block);
-      if (!topic) return;
+      if (!topic) {
+        const label = cleanText(anchor.closest("p, li, div").text()).replace(/^\[W\]\s*/i, "");
+        if (label.length > 2 && !seen.has(href)) {
+          seen.add(href);
+          posts2.push({ title: label.slice(0, 120), link: href, image: "" });
+        }
+        return;
+      }
       topics.delete(block);
       if (seen.has(href)) return;
       const release = topic.match(/\/topic\/\d+-(.+?)-((?:19|20)\d{2})(?:-|\/|$)/i);
@@ -346,7 +357,7 @@ function posts(_0) {
     try {
       const data = yield fetchText(axios, url, signal, headers);
       if (!data || (signal == null ? void 0 : signal.aborted)) return [];
-      const $ = cheerio.load(data, { xml: { xmlMode: false } });
+      const $ = cheerio.load(data);
       const baseUrl = new URL(url).origin;
       const catalog2 = [];
       const seen = /* @__PURE__ */ new Set();
@@ -383,7 +394,7 @@ var init_posts = __esm({
         providerContext
       }) {
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
         const headers = commonHeaders || {};
         if (filter === WATCH_FILTER) {
           return page > 1 ? [] : watchWidgetPosts(baseUrl, signal, axios, cheerio, headers);
@@ -399,7 +410,7 @@ var init_posts = __esm({
         providerContext
       }) {
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
         const headers = commonHeaders || {};
         const query = cleanText(searchQuery);
         if (!query) return [];
@@ -497,7 +508,7 @@ var init_meta = __esm({
         providerContext
       }) {
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
         const url = new URL(link, `${baseUrl}/`).href;
         try {
           if (!isTopicUrl(url) && (isWatchHost(url) || isShortLink(url))) {
@@ -693,7 +704,7 @@ function getStream(_0) {
     try {
       if (isTopicUrl(link)) {
         const topic = yield fetchHtml2(axios, link, headers, signal);
-        const $ = cheerio.load(topic.html, { xml: { xmlMode: false } });
+        const $ = cheerio.load(topic.html);
         const watchUrls = [];
         const directUrls = [];
         $("div[data-role=commentContent] a[href]").each((_i, el) => {
@@ -808,7 +819,7 @@ var init_episodes = __esm({
       }) {
         var _a;
         const { axios, cheerio, commonHeaders } = providerContext;
-        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.io";
+        const baseUrl = (yield getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
         const pageUrl = new URL(url, `${baseUrl}/`).href;
         if (isWatchHost(pageUrl)) {
           return [{ title: "Watch Episode", link: pageUrl }];

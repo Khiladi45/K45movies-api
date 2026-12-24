@@ -5,7 +5,7 @@ export const providerValue = "movieBoxWeb";
 export const defaultBaseUrl = "https://officialmoviebox.com";
 
 export async function getProviderBaseUrl(): Promise<string> {
-  return defaultBaseUrl;
+  return (await getBaseUrl(providerValue).catch(() => "")) || defaultBaseUrl;
 }
 
 export type MovieBoxSubject = {
