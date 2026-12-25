@@ -126,7 +126,7 @@ export async function getStream({
 
   let streams = candidates;
   let failedStatus: number | undefined;
-  if (candidates.length > 1 || ref.src === "playbox") {
+  if (candidates.length > 1 || ref.src === "playbox" || ref.src === "sunxt") {
     const probed = await Promise.all(
       candidates.map(async s => ({
         stream: s,
@@ -138,6 +138,9 @@ export async function getStream({
       streams = working;
     } else {
       failedStatus = probed.find(p => p.probe.status)?.probe.status;
+      if (failedStatus === 403 || failedStatus === 451) {
+        throw new Error(`This channel is temporarily unavailable or region-restricted (HTTP ${failedStatus}).`);
+      }
       if (failedStatus) {
         throw new Error(`Live TV: stream returned HTTP ${failedStatus}`);
       }

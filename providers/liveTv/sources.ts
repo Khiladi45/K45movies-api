@@ -474,7 +474,12 @@ export async function searchAllSources(
     loadM3USource("iptvorg:country:in", "IPTV-Org (IN)", URLS.iptvCountry("in"), providerContext, signal, false),
     loadM3USource("iptvorg:cat:sports", "IPTV-Org (Sports)", URLS.iptvCat("sports"), providerContext, signal, false),
     loadM3USource("iptvorg:cat:news", "IPTV-Org (News)", URLS.iptvCat("news"), providerContext, signal, false),
-    loadClown("ALL", providerContext, signal, needle, 60),
+    loadM3USource("iptvorg:cat:entertainment", "IPTV-Org (Entertainment)", URLS.iptvCat("entertainment"), providerContext, signal, false),
+    loadM3USource("iptvorg:cat:movies", "IPTV-Org (Movies)", URLS.iptvCat("movies"), providerContext, signal, false),
+    loadM3USource("iptvorg:cat:music", "IPTV-Org (Music)", URLS.iptvCat("music"), providerContext, signal, false),
+    loadM3USource("iptvorg:cat:kids", "IPTV-Org (Kids)", URLS.iptvCat("kids"), providerContext, signal, false),
+    loadM3USource("iptvorg:cat:animation", "IPTV-Org (Cartoons)", URLS.iptvCat("animation"), providerContext, signal, false),
+    loadClown("ALL", providerContext, signal, needle, 120),
   ];
 
   const settled = await Promise.allSettled(tasks);
@@ -495,6 +500,9 @@ export async function searchAllSources(
   }
 
   return matches.sort((a, b) => {
+    const aTamil = /\b(?:tamil|sun\s*tv|vijay|zee\s*tamil|colors\s*tamil|ktv|kalaignar|jaya|polimer|thanthi)\b/i.test(a.title) ? 0 : 1;
+    const bTamil = /\b(?:tamil|sun\s*tv|vijay|zee\s*tamil|colors\s*tamil|ktv|kalaignar|jaya|polimer|thanthi)\b/i.test(b.title) ? 0 : 1;
+    if (aTamil !== bTamil) return aTamil - bTamil;
     const aStarts = a.title.toLowerCase().startsWith(needle) ? 0 : 1;
     const bStarts = b.title.toLowerCase().startsWith(needle) ? 0 : 1;
     return aStarts - bStarts;

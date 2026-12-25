@@ -105,6 +105,7 @@ var init_catalog = __esm({
       { title: "IPTV-Org \u2014 News", filter: "iptvorg:cat:news" },
       { title: "IPTV-Org \u2014 Entertainment", filter: "iptvorg:cat:entertainment" },
       { title: "IPTV-Org \u2014 Kids", filter: "iptvorg:cat:kids" },
+      { title: "IPTV-Org \u2014 Animation & Cartoons", filter: "iptvorg:cat:animation" },
       { title: "IPTV-Org \u2014 Music", filter: "iptvorg:cat:music" },
       { title: "IPTV-Org \u2014 USA", filter: "iptvorg:country:us" },
       { title: "IPTV-Org \u2014 UK", filter: "iptvorg:country:uk" },
@@ -1301,7 +1302,12 @@ function searchAllSources(query, providerContext, signal) {
       loadM3USource("iptvorg:country:in", "IPTV-Org (IN)", URLS.iptvCountry("in"), providerContext, signal, false),
       loadM3USource("iptvorg:cat:sports", "IPTV-Org (Sports)", URLS.iptvCat("sports"), providerContext, signal, false),
       loadM3USource("iptvorg:cat:news", "IPTV-Org (News)", URLS.iptvCat("news"), providerContext, signal, false),
-      loadClown("ALL", providerContext, signal, needle, 60)
+      loadM3USource("iptvorg:cat:entertainment", "IPTV-Org (Entertainment)", URLS.iptvCat("entertainment"), providerContext, signal, false),
+      loadM3USource("iptvorg:cat:movies", "IPTV-Org (Movies)", URLS.iptvCat("movies"), providerContext, signal, false),
+      loadM3USource("iptvorg:cat:music", "IPTV-Org (Music)", URLS.iptvCat("music"), providerContext, signal, false),
+      loadM3USource("iptvorg:cat:kids", "IPTV-Org (Kids)", URLS.iptvCat("kids"), providerContext, signal, false),
+      loadM3USource("iptvorg:cat:animation", "IPTV-Org (Cartoons)", URLS.iptvCat("animation"), providerContext, signal, false),
+      loadClown("ALL", providerContext, signal, needle, 120)
     ];
     const settled = yield Promise.allSettled(tasks);
     const matches = [];
@@ -1319,6 +1325,9 @@ function searchAllSources(query, providerContext, signal) {
       }
     }
     return matches.sort((a, b) => {
+      const aTamil = /\b(?:tamil|sun\s*tv|vijay|zee\s*tamil|colors\s*tamil|ktv|kalaignar|jaya|polimer|thanthi)\b/i.test(a.title) ? 0 : 1;
+      const bTamil = /\b(?:tamil|sun\s*tv|vijay|zee\s*tamil|colors\s*tamil|ktv|kalaignar|jaya|polimer|thanthi)\b/i.test(b.title) ? 0 : 1;
+      if (aTamil !== bTamil) return aTamil - bTamil;
       const aStarts = a.title.toLowerCase().startsWith(needle) ? 0 : 1;
       const bStarts = b.title.toLowerCase().startsWith(needle) ? 0 : 1;
       return aStarts - bStarts;
@@ -1633,7 +1642,7 @@ function getStream(_0) {
     }
     let streams = candidates;
     let failedStatus;
-    if (candidates.length > 1 || ref.src === "playbox") {
+    if (candidates.length > 1 || ref.src === "playbox" || ref.src === "sunxt") {
       const probed = yield Promise.all(
         candidates.map((s) => __async(null, null, function* () {
           return {
@@ -1647,6 +1656,9 @@ function getStream(_0) {
         streams = working;
       } else {
         failedStatus = (_a = probed.find((p) => p.probe.status)) == null ? void 0 : _a.probe.status;
+        if (failedStatus === 403 || failedStatus === 451) {
+          throw new Error(`This channel is temporarily unavailable or region-restricted (HTTP ${failedStatus}).`);
+        }
         if (failedStatus) {
           throw new Error(`Live TV: stream returned HTTP ${failedStatus}`);
         }

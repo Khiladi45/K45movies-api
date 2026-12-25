@@ -40,6 +40,7 @@ export const genres: Catalog[] = [
   { title: "IPTV-Org — News", filter: "iptvorg:cat:news" },
   { title: "IPTV-Org — Entertainment", filter: "iptvorg:cat:entertainment" },
   { title: "IPTV-Org — Kids", filter: "iptvorg:cat:kids" },
+  { title: "IPTV-Org — Animation & Cartoons", filter: "iptvorg:cat:animation" },
   { title: "IPTV-Org — Music", filter: "iptvorg:cat:music" },
   { title: "IPTV-Org — USA", filter: "iptvorg:country:us" },
   { title: "IPTV-Org — UK", filter: "iptvorg:country:uk" },
