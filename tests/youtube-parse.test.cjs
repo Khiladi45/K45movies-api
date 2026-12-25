@@ -156,3 +156,30 @@ console.log("youtube parse tests passed");
   assert.strictEqual(replies.continuation, "MORE_REPLIES");
   console.log("youtube replies tests passed");
 }
+
+// ---- channels --------------------------------------------------------------
+{
+  const link = (id) => ({ browseEndpoint: { browseId: id } });
+  const owned = p.collectVideos({ videoRenderer: { videoId: "ccccccccccc", title: { simpleText: "T" }, ownerText: { runs: [{ text: "Chan", navigationEndpoint: link("UCabc") }] } } }, "videos");
+  assert.strictEqual(owned[0].channelId, "UCabc");
+  const [found] = p.collectChannels({ channelRenderer: {
+    channelId: "UCabc", title: { simpleText: "Chan" }, thumbnail: { thumbnails: [{ url: "//yt3/c.jpg", width: 88 }] },
+    subscriberCountText: { simpleText: "@chan" }, videoCountText: { simpleText: "4.54M subscribers" },
+    ownerBadges: [{ metadataBadgeRenderer: { style: "BADGE_STYLE_TYPE_VERIFIED" } }],
+  } });
+  assert.deepStrictEqual([found.handle, found.subscribers, found.avatar, found.verified], ["@chan", "4.54M subscribers", "https://yt3/c.jpg", true]);
+  const page = {
+    metadata: { channelMetadataRenderer: { externalId: "UCabc", title: "Chan", description: "About us", avatar: { thumbnails: [{ url: "https://yt3/big.jpg", width: 900 }] } } },
+    header: { pageHeaderRenderer: { content: { pageHeaderViewModel: {
+      title: { dynamicTextViewModel: { text: { content: "Chan", attachmentRuns: [{}] } } },
+      metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [{ text: { content: "@chan" } }] }, { metadataParts: [{ text: { content: "4.54M subscribers" } }, { text: { content: "4.2K videos" } }] }] } },
+      banner: { imageBannerViewModel: { image: { sources: [{ url: "https://yt3/s.jpg", width: 1060 }, { url: "https://yt3/l.jpg", width: 2120 }] } } },
+    } } } },
+    contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { title: "Home", selected: true } }, { tabRenderer: { title: "Videos" } }, { tabRenderer: { title: "Posts" } }, { expandableTabRenderer: {} }] } },
+  };
+  const info = p.parseChannelInfo(page);
+  assert.deepStrictEqual([info.id, info.handle, info.subscribers, info.videoCount, info.verified, info.banner, info.avatar], ["UCabc", "@chan", "4.54M subscribers", "4.2K videos", true, "https://yt3/l.jpg", "https://yt3/big.jpg"]);
+  assert.deepStrictEqual(p.parseChannelTabs(page), ["home", "videos"]);
+  assert.strictEqual(p.selectedChannelTab(page), "home");
+  assert.strictEqual(p.parseChannelInfo({ onResponseReceivedActions: [] }), undefined);
+}

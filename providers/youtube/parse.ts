@@ -95,6 +95,18 @@ export function findFirst(obj: any, key: string): any {
   return undefined;
 }
 
+/** The channel a node links to: the first browse id that is a channel's. */
+export function channelIdOf(node: any): string | undefined {
+  if (!node || typeof node !== "object") return undefined;
+  const id = node.browseEndpoint?.browseId;
+  if (typeof id === "string" && id.startsWith("UC")) return id;
+  for (const key of Object.keys(node)) {
+    const found = channelIdOf(node[key]);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export function formatViews(rawCount: number | string): string {
   const num = typeof rawCount === "number" ? rawCount : parseInt(rawCount, 10);
   if (isNaN(num) || num <= 0) return "";
@@ -161,6 +173,7 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
 type PostParts = {
   id: string;
   title: string;
+  channelId?: string;
   channelName?: string;
   channelAvatar?: string;
   views?: string;
@@ -192,6 +205,7 @@ function buildPost(p: PostParts): Post {
     cornerTag: duration || undefined,
     // Structured fields for the YouTube layout.
     videoId: p.id,
+    channelId: p.channelId,
     channelName,
     channelAvatar: p.channelAvatar || undefined,
     views,
@@ -227,6 +241,8 @@ function fromVideoRenderer(vr: any): Post | null {
   return buildPost({
     id,
     title: textOf(vr.title),
+    channelId:
+      channelIdOf(vr.ownerText) || channelIdOf(vr.shortBylineText) || channelIdOf(vr.longBylineText),
     channelName:
       textOf(vr.ownerText) ||
       textOf(vr.shortBylineText) ||
@@ -320,6 +336,7 @@ function fromLockup(lv: any): Post | null {
   return buildPost({
     id,
     title: textOf(meta?.title),
+    channelId: channelIdOf(meta?.image) || channelIdOf(meta?.metadata),
     channelName,
     channelAvatar: pickImage(
       meta?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image,
@@ -824,6 +841,7 @@ export function parseCommentSorts(data: any): { label: string; token: string }[]
 
 export type WatchDetails = {
   title: string;
+  channelId?: string;
   channelName: string;
   channelAvatar: string;
   views: string;
@@ -845,6 +863,7 @@ export function parseWatchNext(data: any, videoId: string): WatchDetails {
   const likeTitle = findFirst(like, "buttonViewModel")?.title;
   return {
     title: textOf(primary?.title),
+    channelId: channelIdOf(owner?.navigationEndpoint) || channelIdOf(owner?.title),
     channelName: textOf(owner?.title),
     channelAvatar: pickImage(owner?.thumbnail),
     views: textOf(count?.shortViewCount) || textOf(count?.viewCount),
@@ -855,4 +874,102 @@ export function parseWatchNext(data: any, videoId: string): WatchDetails {
     commentsToken: extractCommentsToken(data),
     related: collectVideos(data, "videos").filter((v) => v.videoId !== videoId),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Channels
+// ---------------------------------------------------------------------------
+
+export type ChannelInfo = {
+  id: string;
+  name: string;
+  avatar: string;
+  /** "@TamilTechOfficial" */
+  handle: string;
+  /** "4.54M subscribers" */
+  subscribers: string;
+  /** "4.2K videos"; empty where YouTube leaves it out. */
+  videoCount: string;
+  description: string;
+  verified: boolean;
+  banner?: string;
+  /** The link shown under the description, as text. */
+  link?: string;
+};
+
+export type ChannelTab = "home" | "videos" | "shorts" | "live";
+
+/** Which page of a channel to open, as YouTube encodes it. */
+export const CHANNEL_TAB_PARAMS: Record<ChannelTab, string> = {
+  home: "EghmZWF0dXJlZPIGBAoCMgA=",
+  videos: "EgZ2aWRlb3PyBgQKAjoA",
+  shorts: "EgZzaG9ydHPyBgUKA5oBAA==",
+  live: "EgdzdHJlYW1z8gYECgJ6AA==",
+};
+
+/** Channels among search results. */
+export function collectChannels(data: any): ChannelInfo[] {
+  const channels: ChannelInfo[] = [];
+  const walk = (obj: any) => {
+    if (!obj || typeof obj !== "object") return;
+    const c = obj.channelRenderer;
+    if (c && typeof c.channelId === "string" && !channels.some((x) => x.id === c.channelId)) {
+      // YouTube puts the handle and the counts into each other's fields.
+      const facts = [textOf(c.subscriberCountText), textOf(c.videoCountText)];
+      channels.push({
+        id: c.channelId,
+        name: textOf(c.title).trim(),
+        avatar: pickImage(c.thumbnail),
+        handle: facts.find((t) => t.startsWith("@")) || "",
+        subscribers: facts.find((t) => /subscriber/i.test(t)) || "",
+        videoCount: facts.find((t) => /\bvideos?\b/i.test(t)) || "",
+        description: textOf(c.descriptionSnippet),
+        verified: JSON.stringify(c.ownerBadges || "").includes("VERIFIED"),
+      });
+    }
+    for (const key of Object.keys(obj)) walk(obj[key]);
+  };
+  walk(data);
+  return channels;
+}
+
+/** Header of a channel page. Undefined for the continuation of a tab. */
+export function parseChannelInfo(data: any): ChannelInfo | undefined {
+  const about = data?.metadata?.channelMetadataRenderer;
+  const header = findFirst(data?.header, "pageHeaderViewModel");
+  if (!about && !header) return undefined;
+  const facts: string[] = [];
+  for (const row of header?.metadata?.contentMetadataViewModel?.metadataRows || []) {
+    for (const part of row?.metadataParts || []) {
+      const text = textOf(part?.text).trim();
+      if (text) facts.push(text);
+    }
+  }
+  const title = header?.title?.dynamicTextViewModel?.text;
+  return {
+    id: String(about?.externalId || ""),
+    name: String(about?.title || textOf(title)).trim(),
+    avatar: pickImage(about?.avatar) || pickImage(findFirst(header?.image, "avatarViewModel")?.image),
+    handle: facts.find((t) => t.startsWith("@")) || "",
+    subscribers: facts.find((t) => /subscriber/i.test(t)) || "",
+    videoCount: facts.find((t) => /\bvideos?\b/i.test(t)) || "",
+    description: String(about?.description || ""),
+    // The tick (or the note of a music channel) is drawn into the name.
+    verified: Array.isArray(title?.attachmentRuns) && title.attachmentRuns.length > 0,
+    banner: pickImage(header?.banner?.imageBannerViewModel?.image) || undefined,
+    link: textOf(header?.attribution?.attributionViewModel?.text).trim() || undefined,
+  };
+}
+
+/** The pages this channel has, out of those the app can show. */
+export function parseChannelTabs(data: any): ChannelTab[] {
+  const known: Record<string, ChannelTab> = { Home: "home", Videos: "videos", Shorts: "shorts", Live: "live" };
+  const tabs: any[] = data?.contents?.twoColumnBrowseResultsRenderer?.tabs || [];
+  return tabs.map((t) => known[String(t?.tabRenderer?.title)]).filter(Boolean);
+}
+
+/** Title of the page that was really opened: a channel without Shorts answers with Home. */
+export function selectedChannelTab(data: any): string {
+  const tabs: any[] = data?.contents?.twoColumnBrowseResultsRenderer?.tabs || [];
+  return String(tabs.find((t) => t?.tabRenderer?.selected)?.tabRenderer?.title || "").toLowerCase();
 }

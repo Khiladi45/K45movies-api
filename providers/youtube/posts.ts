@@ -1,15 +1,22 @@
 import { Post, ProviderContext } from "../types";
 import {
   YT_HEADERS,
+  CHANNEL_TAB_PARAMS,
+  collectChannels,
   collectVideos,
   extractContinuationToken,
   extractInnertubeConfig,
   extractVisitorData,
   isShortsQuery,
+  parseChannelInfo,
+  parseChannelTabs,
+  selectedChannelTab,
   parseContinuationResponse,
   parseInitialData,
   parsePlaylistPanel,
   parseWatchNext,
+  type ChannelInfo,
+  type ChannelTab,
   type WatchDetails,
   parseShortsSequence,
   parseSuggestions,
@@ -211,7 +218,7 @@ export const getSearch = async function ({
   continuation?: string;
   signal?: AbortSignal;
   providerContext: ProviderContext;
-}): Promise<{ videos: Post[]; shorts: Post[]; continuation?: string }> {
+}): Promise<{ videos: Post[]; shorts: Post[]; channels: ChannelInfo[]; continuation?: string }> {
   const { text, sp } = splitFilter(query || "");
   const data = await innertube(
     providerContext,
@@ -222,7 +229,62 @@ export const getSearch = async function ({
   return {
     videos: collectVideos(data, "videos").filter((v) => !v.isShort),
     shorts: collectVideos(data, "shorts"),
+    channels: collectChannels(data),
     continuation: extractContinuationToken(data),
+  };
+};
+
+/**
+ * One page of a channel: its details (first page only), the tabs it has, and
+ * the videos of the wanted tab.
+ */
+export const getChannel = async function ({
+  channelId,
+  tab = "videos",
+  continuation,
+  signal,
+  providerContext,
+}: {
+  channelId: string;
+  tab?: ChannelTab;
+  continuation?: string;
+  signal?: AbortSignal;
+  providerContext: ProviderContext;
+}): Promise<{
+  info?: ChannelInfo;
+  tabs: ChannelTab[];
+  videos: Post[];
+  shorts: Post[];
+  continuation?: string;
+}> {
+  const data = await innertube(
+    providerContext,
+    "browse",
+    continuation ? { continuation } : { browseId: channelId, params: CHANNEL_TAB_PARAMS[tab] },
+    signal,
+  );
+  const opened = continuation ? tab : selectedChannelTab(data);
+  const there = !opened || opened === tab;
+  const info = parseChannelInfo(data);
+  // A channel's own pages leave its name out of every video.
+  const own = (posts: Post[]) =>
+    posts.map((p) => ({
+      ...p,
+      channelId: p.channelId || channelId,
+      channelName: p.channelName || info?.name,
+      channelAvatar: p.channelAvatar || info?.avatar,
+    }));
+  return {
+    info,
+    tabs: parseChannelTabs(data),
+    videos: there && tab !== "shorts" ? own(collectVideos(data, "videos").filter((v) => !v.isShort)) : [],
+    shorts: there && (tab === "shorts" || tab === "home") ? own(collectVideos(data, "shorts")) : [],
+    // Home is a page of shelves; only the lists go on.
+    // The page's header carries a token too, for its "about" panel.
+    continuation:
+      there && tab !== "home"
+        ? extractContinuationToken({ first: data?.contents, next: data?.onResponseReceivedActions })
+        : undefined,
   };
 };
 

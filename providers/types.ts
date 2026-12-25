@@ -20,6 +20,7 @@ export interface Post {
   // Structured video metadata. Only video providers (e.g. YouTube) fill these;
   // every other provider simply leaves them undefined.
   videoId?: string;
+  channelId?: string;
   channelName?: string;
   channelAvatar?: string;
   views?: string; // e.g. "1.2M views"
