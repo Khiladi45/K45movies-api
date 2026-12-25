@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-24T06:20:24Z",
+  "updatedAt": "2026-12-25T07:47:38Z",
   "providers": [
     {
       "id": "1flex",
@@ -208,6 +208,22 @@
       "version": "1.0.0",
       "description": null,
       "bundleUrl": "bundled/kmMovies.js",
+      "icon": null
+    },
+    {
+      "id": "liveTgTv",
+      "name": "Live Tg Tv",
+      "version": "1.0.0",
+      "description": null,
+      "bundleUrl": "bundled/liveTgTv.js",
+      "icon": null
+    },
+    {
+      "id": "liveTv",
+      "name": "Live Tv",
+      "version": "1.0.0",
+      "description": null,
+      "bundleUrl": "bundled/liveTv.js",
       "icon": null
     },
     {

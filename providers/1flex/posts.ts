@@ -1,17 +1,6 @@
 import { Post, ProviderContext } from "../types";
-import { getBaseUrl } from "../getBaseUrl";
 
-const TMDB_BASE = "https://api.themoviedb.org/3";
-const TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
-const SITE_FALLBACK = "https://1flextv.org";
-
-async function tmdb(axios: any, path: string, params: Record<string, any>, signal?: AbortSignal) {
-  const response = await axios.get(`${TMDB_BASE}${path}`, {
-    signal,
-    params: { api_key: TMDB_KEY, language: "en-US", ...params },
-  });
-  return response.data || {};
-}
+const DB_BASE = "https://db.1flow.st";
 
 export const getPosts = async function ({
   filter,
@@ -27,22 +16,28 @@ export const getPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const { axios } = providerContext;
-  const siteBase = ((await getBaseUrl("1flex").catch(() => "")) || SITE_FALLBACK).replace(/\/+$/, "");
 
   const cleanFilter = filter
     ? filter.startsWith("/")
       ? filter
       : `/${filter}`
     : "/discover/movie?sort_by=popularity.desc&vote_count.gte=500";
-  const results: any[] = cleanFilter.includes("tv")
-    ? (await tmdb(axios, "/trending/tv/week", { page }, signal)).results || []
-    : (await tmdb(axios, "/trending/all/week", { page }, signal)).results || [];
+  const url = `${DB_BASE}${cleanFilter}${cleanFilter.includes("?") ? "&" : "?"}page=${page}`;
+  const response = await axios.get(url, {
+    signal,
+    headers: {
+      ...providerContext.commonHeaders,
+      Referer: "https://www.1flow.st/",
+      Origin: "https://www.1flow.st",
+    },
+  });
+
+  const results: any[] = response.data?.results || [];
   return results
     .filter((item) => {
       const hasPoster = Boolean(item.poster_path);
       const isReleased = Boolean(item.release_date || item.first_air_date);
-      const hasVotes = item.vote_count == null || item.vote_count > 30;
-      return hasPoster && isReleased && hasVotes;
+      return hasPoster && isReleased;
     })
     .map((item) => {
       const isMovie = Boolean(
@@ -56,7 +51,7 @@ export const getPosts = async function ({
 
       return {
         title,
-        link: `${siteBase}/play?id=${item.id}&type=${mediaType}`,
+        link: `https://www.1flow.st/play?id=${item.id}&type=${mediaType}`,
         image,
         tag: mediaType.toUpperCase(),
         cornerTag: item.vote_average
@@ -80,13 +75,29 @@ export const getSearchPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const { axios } = providerContext;
-  const siteBase = ((await getBaseUrl("1flex").catch(() => "")) || SITE_FALLBACK).replace(/\/+$/, "");
 
-  const results: any[] = (await tmdb(axios, "/search/multi", { query: searchQuery, page, include_adult: false }, signal)).results || [];
+  const cleanQuery = (searchQuery || "").trim();
+  if (!cleanQuery) return [];
+  const url = `${DB_BASE}/search/multi?query=${encodeURIComponent(cleanQuery)}&page=${page}`;
+  const response = await axios.get(url, {
+    signal,
+    headers: {
+      ...providerContext.commonHeaders,
+      Referer: "https://www.1flow.st/",
+      Origin: "https://www.1flow.st",
+    },
+  });
+
+  const results: any[] = response.data?.results || [];
   return results
-    .filter((item) => item.media_type === "movie" || item.media_type === "tv")
+    .filter((item) => {
+      const type =
+        item.media_type || (item.title ? "movie" : item.name ? "tv" : null);
+      return type === "movie" || type === "tv";
+    })
     .map((item) => {
-      const isMovie = item.media_type === "movie";
+      const isMovie =
+        item.media_type === "movie" || Boolean(item.title && !item.name);
       const mediaType = isMovie ? "movie" : "tv";
       const title = item.title || item.name || "Untitled";
       const image = item.poster_path
@@ -95,7 +106,7 @@ export const getSearchPosts = async function ({
 
       return {
         title,
-        link: `${siteBase}/play?id=${item.id}&type=${mediaType}`,
+        link: `https://www.1flow.st/play?id=${item.id}&type=${mediaType}`,
         image,
         tag: mediaType.toUpperCase(),
         cornerTag: item.vote_average

@@ -1,13 +1,25 @@
 import { EpisodeLink, ProviderContext } from "../types";
+import { toValidEpisode, toValidSeason } from "../tracking";
 
-const TMDB_BASE = "https://api.themoviedb.org/3";
-const TMDB_KEY = "3d23f188636939a03d87c98dd1916c5e";
+const DB_BASE = "https://db.1flow.st";
 
-function parseEpisodeUrl(url: string): { id: string; season: number } {
+function parseEpisodeUrl(url: string): {
+  id: string;
+  season: number;
+  title?: string;
+  year?: string;
+  imdbId?: string;
+} {
   try {
     if (url.startsWith("{")) {
       const parsed = JSON.parse(url);
-      return { id: String(parsed.id), season: Number(parsed.season) || 1 };
+      return {
+        id: String(parsed.id),
+        season: Number(parsed.season) || 1,
+        title: parsed.title,
+        year: parsed.year,
+        imdbId: parsed.imdbId,
+      };
     }
     const u = new URL(url);
     const id = u.searchParams.get("id") || "";
@@ -31,22 +43,39 @@ export const getEpisodes = async function ({
   providerContext: ProviderContext;
 }): Promise<EpisodeLink[]> {
   const { axios } = providerContext;
-  const { id, season } = parseEpisodeUrl(url);
+  const { id, season, title, year, imdbId } = parseEpisodeUrl(url);
 
-  const response = await axios.get(`${TMDB_BASE}/tv/${id}/season/${season}`, { params: { api_key: TMDB_KEY, language: "en-US" } });
+  const endpoint = `${DB_BASE}/tv/${id}/season/${season}`;
+  const response = await axios.get(endpoint, {
+    headers: {
+      ...providerContext.commonHeaders,
+      Referer: "https://www.1flow.st/",
+      Origin: "https://www.1flow.st",
+    },
+  });
 
   const episodes: any[] = response.data?.episodes || [];
-  return episodes.map((ep) => ({
-    title: `Episode ${ep.episode_number}: ${ep.name || ""}`.trim(),
-    link: JSON.stringify({
-      id,
-      season,
-      episode: ep.episode_number,
-      type: "tv",
-    }),
-    description: ep.overview || undefined,
-    image: ep.still_path
-      ? `https://image.tmdb.org/t/p/w500${ep.still_path}`
-      : undefined,
-  }));
+  const validSeason = toValidSeason(season);
+  return episodes.map((ep) => {
+    const validEpisode = toValidEpisode(ep.episode_number);
+    return {
+      ...(validSeason !== undefined ? { seasonNumber: validSeason } : {}),
+      ...(validEpisode !== undefined ? { episodeNumber: validEpisode } : {}),
+      title: `Episode ${ep.episode_number}: ${ep.name || ""}`.trim(),
+      link: JSON.stringify({
+        id: String(id),
+        season: Number(season),
+        episode: Number(ep.episode_number),
+        type: "tv",
+        ...(title ? { title } : {}),
+        ...(year ? { year } : {}),
+        ...(imdbId ? { imdbId } : {}),
+      }),
+      id: String(ep.id || `${id}-${season}-${ep.episode_number}`),
+      description: ep.overview || undefined,
+      image: ep.still_path
+        ? `https://image.tmdb.org/t/p/w500${ep.still_path}`
+        : undefined,
+    };
+  });
 };

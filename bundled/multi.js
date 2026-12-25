@@ -1643,8 +1643,7 @@ function getStream(_0) {
     console.log(
       "[stream] DONE " + streamLinks.length + " real + " + fallbacks.length + " iframe in " + (Date.now() - t0) + "ms"
     );
-    if (streamLinks.length === 0 && fallbacks.length > 0) return fallbacks;
-    return streamLinks;
+    return streamLinks.length > 0 ? streamLinks : fallbacks;
   });
 }
 var REFERER3, BASE_HEADERS, CINEVERSE_RE, IQST_RE, VIDBOLT_RE, VIDOUT_RE, FILMU_RE, TIMEOUTS;

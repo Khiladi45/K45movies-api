@@ -55,6 +55,13 @@ export interface SkipInterval {
   to: number;
 }
 
+export interface StreamDrm {
+  type: "clearkey" | "widevine" | "playready";
+  licenseUrl?: string;
+  headers?: Record<string, string>;
+  clearKeys?: Record<string, string>;
+}
+
 // getStream
 export interface Stream {
   server: string;
@@ -66,6 +73,7 @@ export interface Stream {
   tags?: string[];
   subtitles?: TextTracks;
   headers?: any;
+  drm?: StreamDrm;
   skip?: SkipInterval[];
   /** Adaptive (single-track) MP4 files: which track, byte size, codec, kbps. */
   kind?: "video" | "audio" | "dash";
