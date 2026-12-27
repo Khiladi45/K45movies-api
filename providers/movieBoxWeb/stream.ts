@@ -12,7 +12,14 @@ type PlayStream = {
   url?: string;
   resolutions?: string;
   vipLocked?: boolean;
+  duration?: number;
 };
+
+// Visitors are now handed the same short teaser for every title.
+const isPreviewClip = (source: PlayStream) =>
+  /\/other\//.test(source.url || "") && Number(source.duration) > 0 && Number(source.duration) <= 60;
+
+class MovieBoxPreviewError extends Error {}
 
 type Caption = {
   lan?: string;
@@ -385,6 +392,11 @@ export const getStream = async function ({
     );
 
     console.log("MovieBox Web stream sources", availableSources);
+    if (availableSources.length && availableSources.every(isPreviewClip)) {
+      throw new MovieBoxPreviewError(
+        "MovieBox now gives other apps only a short preview of this title, so it cannot be played here.",
+      );
+    }
     return Promise.all(
       availableSources.map(async (source) => ({
         server:
@@ -405,6 +417,7 @@ export const getStream = async function ({
       })),
     );
   } catch (error: any) {
+    if (error instanceof MovieBoxPreviewError) throw error;
     console.warn("MovieBox Web stream extraction failed:", error?.message || error);
     return /^https?:\/\//i.test(link)
       ? [{ server: "MovieBox Web Embed", link, type: "iframe" }]

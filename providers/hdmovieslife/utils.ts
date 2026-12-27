@@ -23,8 +23,9 @@ export const absolutize = (href: string, baseUrl: string) => {
   }
 };
 
+// FXShare's file pages also live on changing cdn-xxxx.pages.dev addresses.
 export const isHdlinks = (url: string) =>
-  /^https:\/\/(?:[\w-]+\.)?(?:hdlinks\.online|fxshare\.org|fxdl\.site|gdfiles-xyz\.workers\.dev)\/file\/[^/?#]+(?:[/?#]|$)/i.test(url);
+  /^https:\/\/(?:(?:[\w-]+\.)?(?:hdlinks\.online|fxshare\.org|fxdl\.site|gdfiles-xyz\.workers\.dev)|cdn-[\w-]+\.pages\.dev)\/file\/[^/?#]+(?:[/?#]|$)/i.test(url);
 
 export const isPackUrl = (url: string) => /\/pack\//i.test(url);
 

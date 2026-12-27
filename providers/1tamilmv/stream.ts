@@ -6,6 +6,8 @@ import {
   isShortLink,
   isTopicUrl,
   isWatchHost,
+  loadEmbed,
+  pageTitleOf,
   playerSourceFrom,
   streamCashSource,
   unpackPacked,
@@ -44,8 +46,26 @@ async function fetchHtml(
 const isDirectMedia = (url: string) =>
   /\.(mkv|mp4|webm|avi|m3u8)(\?|$)/i.test(url) || /\/files\/.+\?token=/i.test(url);
 
+/** A file host that answers with a web page has no file to play. */
+async function answersWithWebPage(
+  axios: any,
+  link: string,
+  headers: any,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  try {
+    const head = await axios.head(link, { headers, signal, timeout: 6_000 });
+    return /text\/html/i.test(String(head.headers?.["content-type"] || ""));
+  } catch {
+    // Some hosts refuse HEAD: leave the player to try the link.
+    return false;
+  }
+}
+
+const SERVER_DOWN = "1TamilMV's download server is not answering. Try a title from the Watch Online row.";
+
 /**
- * "DIRECT LINK" entries are cyberloom.best shortlinks that hop through an
+ * "DIRECT LINK" entries are cyberloom shortlinks that hop through an
  * interstitial ("Continue to Destination"), then messycloud.ink, before
  * 302-ing to a signed cdn.juicybits.site file. Each stage is either a 3xx
  * (follow Location) or an HTML page whose next hop is an anchor.
@@ -150,7 +170,7 @@ function resolveWatchPage(
   };
 
   // LuluStream titles embed the quality, e.g. "Scene (2026) … - 720p - x264".
-  const title = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || "";
+  const title = pageTitleOf(html);
 
   const streamCash = streamCashSource(html);
   if (streamCash) add(streamCash, "m3u8", getQuality(title));
@@ -185,6 +205,9 @@ export async function getStream({
   const { axios, cheerio, commonHeaders } = providerContext;
   const headers = commonHeaders || {};
   let streams: Stream[] = [];
+  let serverDown = false;
+  const watchPage = (url: string, extra: Record<string, string> = {}) =>
+    loadEmbed(url, (target) => fetchHtml(axios, target, { ...headers, ...extra }, signal));
 
   try {
     // Topic URL: collect every [W] watch embed and DIRECT LINK, then resolve.
@@ -208,9 +231,7 @@ export async function getStream({
         }
       });
       for (const watchUrl of watchUrls.slice(0, 5)) {
-        const page = await fetchHtml(axios, watchUrl, { ...headers, Referer: topic.url }, signal).catch(
-          () => null,
-        );
+        const page = await watchPage(watchUrl, { Referer: topic.url }).catch(() => null);
         if (page) streams.push(...resolveWatchPage(page.html, page.url, headers));
         if (streams.length >= 2) break;
       }
@@ -223,7 +244,9 @@ export async function getStream({
           headers,
           signal,
         );
-        if (resolved) {
+        if (resolved && (await answersWithWebPage(axios, resolved.link, headers, signal))) {
+          serverDown = true;
+        } else if (resolved) {
           streams.push({
             server: `1TamilMV Direct ${streams.length + 1}`,
             link: resolved.link,
@@ -237,6 +260,7 @@ export async function getStream({
           });
         }
       }
+      if (!streams.length && serverDown) throw new Error(SERVER_DOWN);
       return streams;
     }
 
@@ -249,6 +273,9 @@ export async function getStream({
         headers,
         signal,
       );
+      if (resolved && (await answersWithWebPage(axios, resolved.link, headers, signal))) {
+        throw new Error(SERVER_DOWN);
+      }
       if (resolved) {
         streams.push({
           server: "1TamilMV Direct",
@@ -269,7 +296,7 @@ export async function getStream({
     // Shortlink (spoo.me etc.): resolve the redirect before deciding.
     if (isShortLink(link)) {
       try {
-        const page = await fetchHtml(axios, link, headers, signal);
+        const page = await watchPage(link);
         streams.push(...resolveWatchPage(page.html, page.url, headers));
         return streams;
       } catch {
@@ -280,7 +307,7 @@ export async function getStream({
 
     // Direct watch-embed URL.
     try {
-      const page = await fetchHtml(axios, link, headers, signal);
+      const page = await watchPage(link);
       streams = resolveWatchPage(page.html, page.url, headers);
     } catch {
       // Watch hosts disappear frequently; surface an empty result, not a

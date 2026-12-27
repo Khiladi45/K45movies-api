@@ -1,6 +1,7 @@
 import { Info, Link, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
+import { getWithCheck } from "./verify";
 import {
   addCinemetaContext,
   applyCinemetaMeta,
@@ -16,32 +17,6 @@ const kmmHeaders = {
   Pragma: "no-cache",
   "Cache-Control": "no-cache",
 };
-
-async function getWithWAF(
-  url: string,
-  axios: any,
-  openWebView: any,
-  headers: Record<string, string>,
-): Promise<any> {
-  const baseUrl = url.split("/").slice(0, 3).join("/");
-  try {
-    return await axios.get(url, { headers: { ...headers, Referer: baseUrl } });
-  } catch (error: any) {
-    if (error.response?.status === 403 && openWebView) {
-      console.log(`WAF detected (403) for ${url}, using solver...`);
-      const wafResult = await openWebView(baseUrl, {
-        title: "Solve the captcha below and click done",
-        description: "Required to bypass anti-bot protection.",
-        headers: { ...headers, Referer: baseUrl },
-        waitForCookie: "cf_clearance",
-      });
-      return await axios.get(url, {
-        headers: { ...headers, Referer: baseUrl, Cookie: wafResult.cookies },
-      });
-    }
-    throw error;
-  }
-}
 
 function resolvePostUrl(link: string, baseUrl: string): string {
   const currentBaseUrl = new URL(baseUrl);
@@ -168,7 +143,7 @@ export const getMeta = async function ({
     const reqHeaders = { ...kmmHeaders, ...(commonHeaders || {}) };
     const baseUrl = await getBaseUrl("kmmovies");
     const pageUrl = resolvePostUrl(link, baseUrl);
-    const res = await getWithWAF(pageUrl, axios, openWebView, reqHeaders);
+    const res = await getWithCheck(pageUrl, axios, openWebView, reqHeaders);
     const html = String(res.data || "");
     const $ = cheerio.load(html);
     const overview = $("#movie-overview");

@@ -131,10 +131,12 @@ export async function getStream({
     const genericLinks = genericMediaLinks($, text, currentLink);
     const directR2 = $('a[href*="r2.dev"]').attr("href") || genericLinks.find((value) => /r2\.dev/i.test(value));
     if (directR2) {
+      // hubcdn hands the file out inside its own page: /dl/?link=<file>
+      const wrapped = directR2.match(/[?&]link=(https?:\/\/[^&]+)/i)?.[1];
       return [
         {
           server: "HubCDN",
-          link: directR2,
+          link: wrapped ? wrapped.replace(/#$/, "") : directR2,
           type: "mkv",
         },
       ];

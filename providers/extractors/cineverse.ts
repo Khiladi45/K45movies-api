@@ -60,6 +60,7 @@ function deEscape(s: string): string {
 /* ================================================================== */
 /*  Extract m3u8 from proxy page HTML                                  */
 /*    var directSrc="https://CDN/master.m3u8?..."  -> use as-is        */
+/*    (or .../master.txt: the same playlist under another name)        */
 /*    var src="/stream_proxy.php?url=..."          -> HUB + path       */
 /*    any absolute https://...master.m3u8          -> use as-is        */
 /*    /hls/.../master.m3u8                         -> HUB + path       */
@@ -68,7 +69,7 @@ function extractM3u8(html: string): string | null {
   const decoded = deEscape(html);
 
   // 1) var directSrc="https://...master.m3u8?token=..."
-  let m = decoded.match(/var\s+directSrc\s*=\s*["']([^"']+\.m3u8[^"']*)["']/i);
+  let m = decoded.match(/var\s+directSrc\s*=\s*["']([^"']+(?:\.m3u8|\/master\.txt)[^"']*)["']/i);
   if (m && m[1] && /^https?:\/\//i.test(m[1])) {
     return m[1].trim();
   }
@@ -101,21 +102,32 @@ function extractM3u8(html: string): string | null {
 }
 
 /* ================================================================== */
-/*  Parse switchServer(...) items                                      */
+/*  Parse the server list                                              */
+/*    <div data-platform="x" data-code="y" data-pname="Name" ...>      */
+/*    switchServer('url', 'platform', 'Name', 'code')   (older pages)  */
 /* ================================================================== */
 function parseServers(html: string): ServerItem[] {
-  const out: ServerItem[] = [];
-  const seen: Record<string, boolean> = {};
+  const found = new Map<string, ServerItem>();
+  const add = (platform: string, name: string, code: string) => {
+    if (!platform || !code) return;
+    const key = platform + "|" + code;
+    const existing = found.get(key);
+    if (!existing) found.set(key, { platform, name: name || platform, code });
+    // The player frame repeats the first server without its name.
+    else if (name && existing.name === existing.platform) existing.name = name;
+  };
+  const attribute = (tag: string, name: string) =>
+    tag.match(new RegExp("\\sdata-" + name + "\\s*=\\s*[\"']([^\"']*)[\"']", "i"))?.[1] || "";
+
+  for (const tag of html.match(/<[a-z]+\s[^<>]*data-platform\s*=[^<>]*>/gi) || []) {
+    add(attribute(tag, "platform"), attribute(tag, "pname"), attribute(tag, "code"));
+  }
 
   const re = /switchServer\(\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(html)) !== null) {
-    const platform = m[2];
-    if (!platform || seen[platform]) continue;
-    seen[platform] = true;
-    out.push({ platform: platform, name: m[3], code: m[4] });
-  }
-  return out;
+  while ((m = re.exec(html)) !== null) add(m[2], m[3], m[4]);
+
+  return Array.from(found.values());
 }
 
 /* ================================================================== */

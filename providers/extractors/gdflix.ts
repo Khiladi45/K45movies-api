@@ -1,4 +1,5 @@
 import { throwProviderError } from "../providerErrors";
+import { pixelDrainDirect } from "./directFiles";
 
 const mergeCookies = (current: string | undefined, next: string | undefined) => {
   const seen = new Map<string, string>();
@@ -12,6 +13,14 @@ const mergeCookies = (current: string | undefined, next: string | undefined) => 
 const absoluteHref = (href: string, base: string) => {
   try { return new URL(href, base).href; } catch { return href; }
 };
+
+/** The player cannot open a web page, so offer it to the browser. */
+const browserPage = (link: string) => ({
+  server: "GDFlix (download only)",
+  link,
+  type: "embed",
+  downloadOnly: true,
+});
 
 export async function gdflixExtractor(
   link: string,
@@ -108,6 +117,9 @@ export async function gdflixExtractor(
     //   console.log('ResumeBot link not found', err);
     // }
 
+    const pixelDrain = pixelDrainDirect($drive("a[href*='pixeldrain']").first().attr("href") || "");
+    if (pixelDrain) streamLinks.push({ server: "PixelDrain", link: pixelDrain, type: "mkv" });
+
     /// resume cloud
     try {
       const baseUrl = link.split("/").slice(0, 3).join("/");
@@ -155,7 +167,8 @@ export async function gdflixExtractor(
         const $resumeDrive = cheerio.load(resumeDriveHtml);
         const resumeLink = $resumeDrive(".btn-success,.btn-danger,.btn-primary,a[href*='pixeldrain'],a[href*='r2.dev']").first().attr("href");
         //   console.log('resumeLink', resumeLink);
-        if (resumeLink) {
+        // A zipped copy cannot be played.
+        if (resumeLink && !/\.zip(?=[?#]|$)/i.test(resumeLink)) {
           streamLinks.push({
             server: "ResumeCloud",
             link: resumeLink,
@@ -232,12 +245,12 @@ export async function gdflixExtractor(
       });
       const regex = data.match(/https?:\/\/[^"'\s<>]*(?:gdflix|hubcloud|r2\.dev|pixeldrain|fastdl|gofile)[^"'\s<>]*/gi) || [];
       const fallback = candidates[0] || regex[0] || link;
-      console.warn("gdflixExtractor: no direct stream found; returning iframe fallback", fallback);
-      return [{ server: "GDFlix Embed", link: fallback, type: "iframe" }];
+      console.warn("gdflixExtractor: no direct stream found; returning browser page", fallback);
+      return [browserPage(fallback)];
     }
     return streamLinks;
   } catch (error) {
-    console.warn("gdflixExtractor failed; returning iframe fallback:", (error as any)?.message || error);
-    return [{ server: "GDFlix Embed", link, type: "iframe" }];
+    console.warn("gdflixExtractor failed; returning browser page:", (error as any)?.message || error);
+    return [browserPage(link)];
   }
 }

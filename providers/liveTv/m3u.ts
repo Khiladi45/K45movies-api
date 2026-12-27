@@ -221,7 +221,12 @@ export function extractPrefixRegion(title: string): string {
  */
 export function scanLargeM3U(
   text: string,
-  options: { region?: string; query?: string; limit?: number },
+  options: {
+    region?: string;
+    query?: string;
+    limit?: number;
+    match?: (title: string) => boolean;
+  },
 ): ParsedSource[] {
   const region = options.region ? options.region.toUpperCase() : "";
   const query = options.query ? options.query.trim().toLowerCase() : "";
@@ -266,6 +271,7 @@ export function scanLargeM3U(
     if (prefix === "XXX" || /\b(xxx|porn|adult|18\+)\b/i.test(title)) continue;
     if (region && region !== "ALL" && prefix !== region) continue;
     if (query && !title.toLowerCase().includes(query)) continue;
+    if (options.match && !options.match(title)) continue;
 
     const logoMatch = extLine.match(/tvg-logo="([^"]*)"/);
     const headers: Record<string, string> = {};

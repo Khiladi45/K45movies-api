@@ -23,11 +23,16 @@ export async function getMeta({
     const seen = new Set<string>();
     $("a[href]").each((_i, el) => {
       const anchor = $(el);
-      const label = anchor.text().replace(/\s+/g, " ").trim();
+      let label = anchor.text().replace(/\s+/g, " ").trim();
       if (!/\b(?:download|\d+(?:\.\d+)?\s*[mg]b|\d{3,4}p|4k)\b/i.test(label)) return;
       const target = httpUrl(anchor.attr("href"), page.url);
       if (!target || target === page.url || seen.has(target)) return;
       seen.add(target);
+      // Some pages label every button "Download"; the file beside it says which.
+      const file = anchor.closest(".file-item");
+      const name = file.find(".file-name").text().replace(/\s+/g, " ").trim();
+      const size = file.find(".file-size").text().trim();
+      if (name) label = size ? `${name} [${size}]` : name;
       linkList.push({
         title: label,
         quality: qualityFrom(label),
@@ -36,7 +41,9 @@ export async function getMeta({
     });
     return {
       title,
-      synopsis: $("meta[name='description']").attr("content")?.trim() || "",
+      synopsis:
+        $(".movie-overview").first().text().replace(/\s+/g, " ").trim() ||
+        $("meta[name='description']").attr("content")?.trim() || "",
       image: httpUrl($("meta[property='og:image']").attr("content") || $("main img").first().attr("src"), page.url) || "",
       imdbId: "",
       tags: [],

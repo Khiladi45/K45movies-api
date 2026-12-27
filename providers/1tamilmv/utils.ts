@@ -8,9 +8,49 @@ export const WATCH_FILTER = "/watch-online/";
 // Third-party video hosts embedded through [W] links. LuluStream clones serve
 // an obfuscated jwplayer config whose packed script hides a direct m3u8.
 export const isWatchHost = (url: string) =>
-  /luluvido\.|luluvdo\.|lulustream\.|luluvid\.|lulust\.|luvbx\.|mbfile\.|filelions\.|streamruby\.|streamcash\.|vidhide\.|dood(?:stream|watch)\./i.test(
+  /luluvido\.|luluvdo\.|lulustream\.|luluvid\.|lulust\.|luplaylu\.|lplaygo\.|luvbx\.|mbfile\.|filelions\.|streamruby\.|streamcash\.|vidhide\.|dood(?:stream|watch)\./i.test(
     url,
   );
+
+// One video library behind many names. A name that stops resolving still has its
+// videos on the others, under the same /e/<id> path.
+const LIVE_MIRRORS = ["luplaylu.com", "lplaygo.com", "luluvdo.com"];
+
+export const mirrorsOf = (url: string) => {
+  const match = url.match(/^https?:\/\/([^/?#]+)(\/e\/[A-Za-z0-9]+)/);
+  if (!match || !/lulu|lulust|luplay|lplay|luvbx/i.test(match[1])) return [url];
+  return [url, ...LIVE_MIRRORS.filter((host) => host !== match[1]).map((host) => `https://${host}${match[2]}`)];
+};
+
+/** Loads a watch page, moving on to another mirror when one cannot be reached. */
+export async function loadEmbed<T>(url: string, load: (url: string) => Promise<T>): Promise<T> {
+  let failure: unknown;
+  for (const candidate of mirrorsOf(url)) {
+    try {
+      return await load(candidate);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+export const isRemovedVideo = (html: string) =>
+  /file is no longer available|expired or has been deleted|file (?:was|has been) (?:deleted|removed)/i.test(html);
+
+/** Watch pages now set their real title from a script, over a "Loading..." tag. */
+export const pageTitleOf = (html: string) => {
+  const scripted = html.match(/document\.title\s*=\s*"((?:[^"\\]|\\.)*)"/)?.[1];
+  if (scripted) {
+    try {
+      return cleanText(JSON.parse(`"${scripted}"`));
+    } catch {
+      // An escape JSON does not know: fall back to the title tag.
+    }
+  }
+  const plain = cleanText(html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]);
+  return /^loading/i.test(plain) ? "" : plain;
+};
 
 export const isTopicUrl = (url: string) => /\/forums\/topic\//.test(url);
 

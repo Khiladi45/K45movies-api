@@ -12,8 +12,8 @@ import {
   DEFAULT_NET_MIRROR_BASE_URL,
   NetMirrorOtt,
   StudioOptions,
-  ensureNetMirrorSession,
   getCachedHomeTrays,
+  hasNetMirrorSession,
   netMirrorGetEpisodes,
   netMirrorGetMeta,
   netMirrorGetPosts,
@@ -25,8 +25,8 @@ import {
  * Per-studio providers over the NetMirror/CNC backend. Each studio is exposed
  * as its own provider so the app shows separate catalogs and content.
  *
- * The backend scopes a playlist session by the `ott` cookie used during the ad
- * unlock (nf/pv/hs/dp). Brand studios (Disney, Pixar, Star Wars, Marvel) all
+ * The backend picks the catalog by the `ott` cookie of each request
+ * (nf/pv/hs/dp). Brand studios (Disney, Pixar, Star Wars, Marvel) all
  * ride the Hotstar path with ott=dp plus a server-side `studio` cookie.
  */
 export type StudioKey =
@@ -109,15 +109,15 @@ export const makeCatalog =
   };
 
 /**
- * Called by the app at launch: unlocks the shared session in the background
- * (all seven NetMirror providers share it) and refreshes this studio's home
- * rows, so neither the home page nor the first video waits for the ~35s unlock.
+ * Called by the app at launch: with a session at hand, refreshes this studio's
+ * home rows. Without one it does nothing: the advert page only opens for
+ * something the user does.
  */
 export const makeWarmup = (key: StudioKey) =>
   async ({ providerContext }: { providerContext?: ProviderContext } = {}): Promise<boolean> => {
     if (!providerContext) return false;
     await clearSessionsIfRequested(providerContext);
-    const ready = await ensureNetMirrorSession(providerContext);
+    const ready = await hasNetMirrorSession(providerContext);
     if (ready) {
       const studio = studioOf(key);
       await getCachedHomeTrays(providerContext, studio.prefix, studioOptions(studio)).catch(() => []);
@@ -261,7 +261,7 @@ export const makeSettingsSchema = (key: StudioKey) =>
         key: "t_hash_t",
         type: "text",
         label: "Session Token (advanced)",
-        description: `Paste a valid ${studio.label} t_hash_t cookie to skip ad verification. A fresh automatic unlock is usually better.`,
+        description: `Paste a valid ${studio.label} t_hash_t cookie to skip ad verification. Completing the site's advert page is usually better.`,
         placeholder: "t_hash_t value",
         defaultValue: "",
       },

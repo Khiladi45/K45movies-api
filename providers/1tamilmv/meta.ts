@@ -5,9 +5,13 @@ import {
   cleanText,
   displayTitle,
   getQuality,
+  isRemovedVideo,
   isShortLink,
   isTopicUrl,
   isWatchHost,
+  loadEmbed,
+  pageTitleOf,
+  unpackPacked,
 } from "./utils";
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -55,6 +59,26 @@ function watchLinksFromTopic($: any, baseUrl: string) {
   return links;
 }
 
+/** "DIRECT LINK" entries, each named after the torrent file posted beside it. */
+function directLinksFromTopic($: any) {
+  const links: { label: string; url: string }[] = [];
+  const seen = new Set<string>();
+  let file = "";
+  $("div[data-role=commentContent] a[href]").each((_i: number, el: any) => {
+    const href = $(el).attr("href") || "";
+    const text = cleanText($(el).text());
+    if (/\.torrent$/i.test(text)) {
+      file = text.replace(/\.torrent$/i, "").replace(/\.(mkv|mp4|avi)$/i, "").replace(/^www\.\S+\s*-\s*/i, "");
+      return;
+    }
+    if (!/cyberloom\./i.test(href) || !/direct\s*link/i.test(text) || seen.has(href)) return;
+    seen.add(href);
+    links.push({ label: file || `Direct link ${links.length + 1}`, url: href });
+    file = "";
+  });
+  return links;
+}
+
 export const getMeta = async function ({
   link,
   providerContext,
@@ -68,20 +92,26 @@ export const getMeta = async function ({
 
   try {
     // Direct watch-embed link (from the watch-online catalog or search):
-    // resolve the player config so the detail page gets a real stream.
-    if (!isTopicUrl(url) && (isWatchHost(url) || isShortLink(url))) {
-      const html = await fetchHtml(axios, url, commonHeaders);
-      const $ = cheerio.load(html);
+    // resolve the player config so the detail page gets a real stream. Any
+    // link that is not a topic is one, whatever the host is called this week.
+    if (!isTopicUrl(url)) {
+      const page = await loadEmbed(url, async (target) => ({
+        url: target,
+        html: await fetchHtml(axios, target, commonHeaders),
+      }));
+      if (isRemovedVideo(page.html)) throw new Error("This video was removed by the video site.");
+      const $ = cheerio.load(page.html);
       const pageTitle =
-        cleanText($("title").text())
+        pageTitleOf(page.html)
           .replace(/^www\.[^ ]*\s*-\s*/i, "")
-          .replace(/\s*-\s*(LuluStream|.*Stream)$/i, "") || "Watch Online";
+          .replace(/\s*-\s*[^-]*stream(\.\w+)?$/i, "") || "Watch Online";
       const quality = getQuality(pageTitle);
+      const poster = unpackPacked(page.html)?.match(/image\s*:\s*["'](https?:[^"']+)["']/)?.[1];
 
       return {
         title: displayTitle(pageTitle) || pageTitle,
         synopsis: "",
-        image: cleanText($("meta[property='og:image']").attr("content")),
+        image: cleanText($("meta[property='og:image']").attr("content")) || poster || "",
         imdbId: "",
         tags: [],
         type: "movie",
@@ -89,10 +119,10 @@ export const getMeta = async function ({
           {
             title: "Watch Online",
             quality,
-            directLinks: [{ title: "Watch Online", link: url, type: "movie" }],
+            directLinks: [{ title: "Watch Online", link: page.url, type: "movie" }],
           },
         ],
-        webUrl: url,
+        webUrl: page.url,
       };
     }
 
@@ -126,6 +156,13 @@ export const getMeta = async function ({
             directLinks: [{ title: entry.label, link: entry.url, type: "movie" }],
           };
     });
+    for (const entry of directLinksFromTopic($)) {
+      linkList.push({
+        title: entry.label,
+        quality: getQuality(entry.label),
+        directLinks: [{ title: entry.label, link: entry.url, type: "movie" }],
+      });
+    }
 
     return {
       title,

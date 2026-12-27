@@ -75,14 +75,6 @@
       "icon": null
     },
     {
-      "id": "autoEmbed",
-      "name": "Auto Embed",
-      "version": "1.0.0",
-      "description": null,
-      "bundleUrl": "bundled/autoEmbed.js",
-      "icon": null
-    },
-    {
       "id": "castle",
       "name": "Castle",
       "version": "1.0.0",
@@ -216,14 +208,6 @@
       "version": "1.0.0",
       "description": null,
       "bundleUrl": "bundled/movielinkdb.js",
-      "icon": null
-    },
-    {
-      "id": "movies4u",
-      "name": "Movies4u",
-      "version": "1.0.0",
-      "description": null,
-      "bundleUrl": "bundled/movies4u.js",
       "icon": null
     },
     {

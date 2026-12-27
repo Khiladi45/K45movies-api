@@ -137,6 +137,14 @@ async function resolvePixeldrainMirror(
   return;
 }
 
+/** What a file's first bytes say it is, when the server only says "a file". */
+function sniffVideo(data: any): string | undefined {
+  if (!data || typeof data === "string") return;
+  const bytes = new Uint8Array(data);
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return "mkv";
+  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return "mp4";
+}
+
 async function resolveFastDownload(
   link: string,
   quality: string | undefined,
@@ -148,24 +156,58 @@ async function resolveFastDownload(
     const response = await axios.get(link, { ...options, headers: commonHeaders });
     const landing = responseUrl(response, link);
     if (!isHdlinks(landing) || typeof response.data !== "string") return;
-    const $ = cheerio.load(response.data);
-    const payload = $('a[href^="?payload="]').first().attr("href");
-    const next = httpUrl(payload, landing);
+    // The quick-download button is in the page, or in a list it loads after.
+    const quickButton = (html: string) => {
+      const $ = cheerio.load(html);
+      return $('a[data-mirror="r2"]').first().attr("href") || $('a[href^="?payload="]').first().attr("href");
+    };
+    let button = quickButton(response.data);
+    if (!button) {
+      const jar = { value: "" };
+      accumulateCookies(jar, response);
+      const list = await axios.get(`${landing.split("?")[0]}?action=get_buttons`, {
+        ...options,
+        headers: {
+          ...commonHeaders,
+          Referer: landing,
+          "X-Requested-With": "XMLHttpRequest",
+          ...(jar.value ? { Cookie: jar.value } : {}),
+        },
+      });
+      if (typeof list.data === "string") button = quickButton(list.data);
+    }
+    const next = httpUrl(button, landing);
     if (!next) return;
 
-    const filePage = await axios.get(next, {
+    // The button leads to the video itself or to one more page. Ask for the
+    // first bytes only: a plain GET would pull the whole film into memory.
+    const headers = { ...commonHeaders, Referer: landing };
+    const start = await axios.get(next, {
       ...options,
-      headers: { ...commonHeaders, Referer: landing },
+      headers: { ...headers, Range: "bytes=0-63" },
+      responseType: "arraybuffer",
+      validateStatus: () => true,
     });
+    const found = responseUrl(start, next);
+    const mime = String(start.headers?.["content-type"] || "").split(";")[0].toLowerCase();
+    const type = /^video\/(?:x-)?matroska$/.test(mime) ? "mkv" :
+      mime === "video/mp4" ? "mp4" : mime === "video/webm" ? "webm" :
+      /^(?:application|binary)\/octet-stream$/.test(mime) ? sniffVideo(start.data) : undefined;
+    if (start.status === 206 && type) {
+      return { server: "HDMoviesLife Fast Drive", link: found, quality, type, headers };
+    }
+    if (!/text\/html/.test(mime)) return;
+
+    const filePage = await axios.get(next, { ...options, headers });
     const filePageUrl = responseUrl(filePage, next);
     if (!isFxFilePage(filePageUrl) || typeof filePage.data !== "string") return;
     const file = cheerio.load(filePage.data);
     const signed = httpUrl(file('a[href*="start=1"][href*="hash="]').first().attr("href"), filePageUrl);
     if (!signed || signed.split("?")[0] !== filePageUrl.split("?")[0]) return;
 
-    const headers = { ...commonHeaders, Referer: filePageUrl };
-    const type = await probeMedia(axios, signed, headers, signal, true);
-    if (type) return { server: "HDMoviesLife Fast Drive", link: signed, quality: getQuality(filePageUrl) || quality, type, headers };
+    const fileHeaders = { ...commonHeaders, Referer: filePageUrl };
+    const signedType = await probeMedia(axios, signed, fileHeaders, signal, true);
+    if (signedType) return { server: "HDMoviesLife Fast Drive", link: signed, quality: getQuality(filePageUrl) || quality, type: signedType, headers: fileHeaders };
   } catch {
     // Some mirrors require an interactive browser session.
     return;

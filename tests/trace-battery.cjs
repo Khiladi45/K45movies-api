@@ -6,7 +6,7 @@ const providers = process.argv.slice(2).length
   ? process.argv.slice(2)
   : [
       "vega", "castle", "hdhub4u", "moviesmod", "uhdmovies", "primewire",
-      "movies4u", "drive", "multi", "showbox", "kissKh", "protonMovies",
+      "drive", "multi", "showbox", "kissKh", "protonMovies",
       "zeefliz", "topmovies", "gokuHD", "flixhq",
     ];
 

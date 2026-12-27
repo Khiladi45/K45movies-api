@@ -135,7 +135,14 @@ export const getMeta = async function ({
       }
     });
 
-    console.log("drive meta", links, type);
+    // PlayDrive's "Watch Online" is a guarded web page the player cannot open.
+    // Offer the download links, which hold real video, whenever there are any.
+    const isWebPlayer = (link: Link) =>
+      /\/\/(?:www\.)?playdrive\.[^/]+\/e\//i.test(link.episodesLink || link.directLinks?.[0]?.link || "");
+    const files = links.filter((link) => !isWebPlayer(link));
+    const linkList = files.length ? files : links;
+
+    console.log("drive meta", linkList, type);
     const quickDownload = await providerContext.kvStore?.get<boolean>("drive_quickDownload");
     const websiteInfo: Info = {
       title,
@@ -144,7 +151,7 @@ export const getMeta = async function ({
       imdbId: imdbId || "",
       type,
       quickDownload: quickDownload ?? true,
-      linkList: links,
+      linkList,
       webUrl: url,
     };
 

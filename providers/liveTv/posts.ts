@@ -4,6 +4,7 @@ import {
   channelImage,
   encodeLinkRef,
   fetchChannelsForFilter,
+  findChannelsByWords,
   searchAllSources,
 } from "./sources";
 
@@ -34,6 +35,12 @@ export async function getPosts({
   providerContext: ProviderContext;
   signal?: AbortSignal;
 }): Promise<Post[]> {
+  // "words:sun|ktv": all matching channels of the Indian lists, in one page.
+  if (filter?.startsWith("words:")) {
+    if (page > 1) return [];
+    const found = await findChannelsByWords(filter.slice(6).split("|"), providerContext, signal);
+    return found.map(item => toPost(item, true));
+  }
   const list = await fetchChannelsForFilter(
     filter || "sports:all",
     providerContext,

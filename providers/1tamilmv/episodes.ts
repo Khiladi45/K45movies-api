@@ -1,7 +1,7 @@
 import { EpisodeLink, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
-import { cleanText, isWatchHost } from "./utils";
+import { cleanText, isTopicUrl, isWatchHost } from "./utils";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -23,7 +23,7 @@ export const getEpisodes = async function ({
   const baseUrl = (await getBaseUrl("1tamilmv")) || "https://www.1tamilmv.de";
   const pageUrl = new URL(url, `${baseUrl}/`).href;
 
-  if (isWatchHost(pageUrl)) {
+  if (!isTopicUrl(pageUrl)) {
     return [{ title: "Watch Episode", link: pageUrl }];
   }
 

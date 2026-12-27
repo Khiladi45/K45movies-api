@@ -11,18 +11,21 @@ import {
 /**
  * NetMirror / CNCVerse engine (site flow).
  *
- * Live-verified endpoints (2026-11-13):
- *   GET  {base}/mobile/home?app=1                     -> HTML trays / ad-verification form
- *   POST {base}/mobile/verify2.php  verify=<addhash>  -> sets t_hash_t after ~25s
+ * The site asks each visitor to open one advert a day. The app shows the site's
+ * own page for that and the user completes it; the site then sets the t_hash_t
+ * session cookie, which every request below needs.
+ *
+ * Endpoints:
+ *   GET  {base}/mobile/home?app=1                     -> HTML trays / the advert page
  *   GET  {base}/mobile/[pv|hs/]search.php?s=          -> { searchResult: [{id,t}] }
  *   GET  {base}/mobile/[pv|hs/]post.php?id=           -> title/desc/season/episodes
  *   GET  {base}/mobile/[pv|hs/]episodes.php?s=&series=&page=
  *   GET  {base}/mobile/[pv|hs/]playlist.php?id=&t=&tm= -> [{ sources:[{file,label}], tracks:[] }]
  *   POST {base}/mobile/hs/setting.php  studio=<id>    -> sets `studio` cookie (disney/marvel/pixar/starwars)
  *
- * Sessions are scoped by the `ott` cookie: a token unlocked with ott=nf plays
- * Netflix, ott=pv plays Prime, ott=hs plays Hotstar and ott=dp plays Disney+
- * (brand studios add the `studio` cookie on top of ott=dp).
+ * One session serves every catalog; the `ott` cookie of each request picks it:
+ * nf is Netflix, pv Prime, hs Hotstar and dp Disney+ (brand studios add the
+ * `studio` cookie on top of ott=dp).
  */
 
 export type NetMirrorOtt = "" | "pv" | "hs";
@@ -38,17 +41,27 @@ export interface StudioOptions {
 // sends; the backend stopped trusting the old com.netmirror.app identity.
 const MOBILE_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.7827.91 Safari/537.36 /OS.Gatu v3.0";
-const UNLOCK_UA =
+// The site shows its advert page only to browsers that carry this app name.
+const PAGE_UA =
   "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0";
 const APP_PACKAGE = "app.netmirror.netmirrornew";
 const SEC_CH_UA = '"Android WebView";v="149", "Chromium";v="149", "Not)A;Brand";v="24"';
 
-export const DEFAULT_NET_MIRROR_BASE_URL = "https://net89.cc";
+/** The site's address for all seven providers. When it changes, edit only this line. */
+export const DEFAULT_NET_MIRROR_BASE_URL = "https://net90.cc";
 
 const TIMEOUT = 8000;
 const TOKEN_TTL = 12 * 60 * 60 * 1000;
-const TOKEN_REFRESH_AFTER = 10 * 60 * 60 * 1000;
 const TRAY_TTL = 15 * 60 * 1000;
+
+/**
+ * Where the site sent the user last time: it moves from net<N>.cc to the next.
+ * It counts only for the address above that it was found from, so a newer app
+ * with a new address there is never held back by an old saved one.
+ */
+interface MovedBase { from: string; to: string; }
+const MOVED_BASE_KEY = "nm_moved_base";
+const SITE_ORIGIN = /^https:\/\/net\d+\.cc$/;
 
 export const getNetMirrorBaseUrl = async (
   providerContext?: ProviderContext
@@ -58,6 +71,10 @@ export const getNetMirrorBaseUrl = async (
     const baseUrl = override?.trim().replace(/\/+$/, "");
     if (baseUrl && /^https?:\/\//i.test(baseUrl) && !/^https?:\/\/net52\.cc$/i.test(baseUrl)) {
       return baseUrl;
+    }
+    const moved = await providerContext?.kvStore?.get<MovedBase>(MOVED_BASE_KEY);
+    if (moved?.from === DEFAULT_NET_MIRROR_BASE_URL && SITE_ORIGIN.test(moved.to)) {
+      return moved.to;
     }
   } catch {}
   return DEFAULT_NET_MIRROR_BASE_URL;
@@ -92,30 +109,8 @@ export const getNetMirrorHlsHeaders = (baseUrl: string): Record<string, string> 
   Cookie: "hd=on",
 });
 
-/**
- * Builds the ad-click URL the same way the page does:
- *   var Vsite2 = "userver"; var Qury = "ffr455"; Msite = "https://"+Vsite2+".<host>/"
- * Falls back to today's values when the page markup changes.
- */
-const adClickUrl = (html: string, hostDomain: string, addhash: string): string => {
-  const jsVar = (name: string) =>
-    html.match(new RegExp(`var\\s+${name}\\s*=\\s*["']([^"']+)["']`))?.[1];
-  const sub = jsVar("Vsite2") || "userver";
-  const query = jsVar("Qury") || "ffr455";
-  let site = `https://${sub}.${hostDomain}/`;
-  const msite = html.match(/var\s+Msite\s*=\s*([^;]+);/)?.[1];
-  if (msite) {
-    const literal = msite.replace(/\s*\+?\s*Vsite2\s*\+?\s*/, sub).replace(/["']/g, "").trim();
-    if (/^https?:\/\//.test(literal)) site = literal.replace(/\/*$/, "/");
-  }
-  return `${site}?${query}=${encodeURIComponent(addhash)}&a=y&t=${Math.random()}`;
-};
-
 const prefixToOtt = (prefix: NetMirrorOtt | string): string =>
   prefix === "pv" ? "pv" : prefix === "hs" ? "hs" : "nf";
-
-const ottToPrefix = (ott: string): NetMirrorOtt =>
-  ott === "pv" ? "pv" : ott === "hs" || ott === "dp" ? "hs" : "";
 
 const resolveUrl = (value: string, base: string): string => {
   if (!value) return "";
@@ -148,235 +143,144 @@ const usableSessionToken = (value: unknown): string | undefined => {
 
 interface CachedToken { token: string; ts: number; baseUrl: string; }
 
-const unlockLocks = new Map<string, Promise<string | undefined>>();
-
-const readSetCookies = (res: any): string[] => {
-  const raw = res?.headers?.["set-cookie"] || res?.headers?.["x-set-cookie"] || [];
-  return (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map((c: any) => String(c));
-};
-
-const extractToken = (setCookies: string[]): string | undefined => {
-  for (const cookie of setCookies) {
-    const match = cookie.match(/t_hash_t=([^;]+)/);
-    const token = match ? usableSessionToken(match[1]) : undefined;
-    if (token) return token;
-  }
-  return undefined;
-};
-
 /** kvStore key of the one session token shared by every NetMirror provider. */
 const SESSION_KEY = "t_hash_t_shared";
-/** verify2.php poll interval; the server flips to "All Done" ~25s after the ad click. */
-const POLL_MS = 1200;
 
 /**
- * Runs the ad-verification unlock. The resulting token works for every OTT;
- * the per-request ott=/studio= cookies select the catalog.
+ * When the advert page may open: "now" for a title or a provider's home that the
+ * user opened, "never" for searches and background work.
  */
-export const unlockNetMirrorMobileSession = async (
-  providerContext: ProviderContext,
-  baseUrl: string,
-  ottCookie: string = "nf"
+type Ask = "now" | "never";
+/** Long enough that an automatic retry does not reopen what the user closed. */
+const ASK_AGAIN = 15 * 1000;
+
+const savedToken = async (
+  { kvStore }: ProviderContext,
+  baseUrl: string
 ): Promise<string | undefined> => {
-  const { axios, kvStore } = providerContext;
-  const scopeCookie = `hd=on; ott=${ottCookie}`;
   try {
-    const homeRes = await axios.get(`${baseUrl}/mobile/home?app=1`, {
-      withCredentials: false,
-      headers: {
-        "User-Agent": UNLOCK_UA,
-        "X-Requested-With": APP_PACKAGE,
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        Cookie: scopeCookie,
-      },
-      timeout: TIMEOUT,
-    });
-
-    const cookiesArr = readSetCookies(homeRes);
-    const initialCookie = cookiesArr
-      .map((c) => c.split(";")[0])
-      .filter(Boolean)
-      .join("; ");
-
-    const alreadyValid = extractToken(cookiesArr);
-    if (alreadyValid) {
-      try {
-        await kvStore?.set(SESSION_KEY, { token: alreadyValid, ts: Date.now(), baseUrl });
-      } catch {}
-      return alreadyValid;
+    const manual = usableSessionToken(await kvStore?.get<string>("t_hash_t"));
+    if (manual) return manual;
+    const cached = await kvStore?.get<CachedToken>(SESSION_KEY);
+    if (cached?.baseUrl === baseUrl && Date.now() - cached.ts < TOKEN_TTL) {
+      return usableSessionToken(cached.token);
     }
-
-    const html = typeof homeRes.data === "string" ? homeRes.data : "";
-    const addhash = html.match(/data-addhash=["']([^"']+)["']/)?.[1];
-    if (!addhash) return undefined;
-
-    const hostDomain = baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    await axios
-      .get(adClickUrl(html, hostDomain, addhash), {
-        headers: {
-          "User-Agent": UNLOCK_UA,
-          "X-Requested-With": APP_PACKAGE,
-          Referer: `${baseUrl}/mobile/home?app=1`,
-          Cookie: [initialCookie, scopeCookie].filter(Boolean).join("; "),
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        },
-        maxRedirects: 0,
-        withCredentials: false,
-        validateStatus: () => true,
-        timeout: 8000,
-      })
-      .catch(() => {});
-
-    const pollCookie = [
-      "ext_name=ojplmecpdpgccookcobabopnaifgidhf",
-      `addhash=${encodeURIComponent(addhash)}`,
-      scopeCookie,
-      initialCookie,
-    ]
-      .filter(Boolean)
-      .join("; ");
-
-    const start = Date.now();
-    while (Date.now() - start < 48000) {
-      await new Promise((r) => setTimeout(r, POLL_MS));
-      try {
-        const vRes = await axios.post(
-          `${baseUrl}/mobile/verify2.php`,
-          `verify=${encodeURIComponent(addhash)}`,
-          {
-            headers: {
-              "User-Agent": UNLOCK_UA,
-              "X-Requested-With": "XMLHttpRequest",
-              "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-              Referer: `${baseUrl}/mobile/home`,
-              Origin: baseUrl,
-              Cookie: pollCookie,
-            },
-            validateStatus: () => true,
-            withCredentials: false,
-            timeout: 8000,
-          }
-        );
-
-        const token = extractToken(readSetCookies(vRes));
-        if (token) {
-          if (kvStore) {
-            await kvStore.set(SESSION_KEY, { token, ts: Date.now(), baseUrl });
-          }
-          return token;
-        }
-
-        if (vRes.data?.statusup === "All Done") {
-          const reloadRes = await axios
-            .get(`${baseUrl}/mobile/home?app=1`, {
-              headers: {
-                "User-Agent": UNLOCK_UA,
-                "X-Requested-With": APP_PACKAGE,
-                Cookie: pollCookie,
-              },
-              timeout: TIMEOUT,
-              withCredentials: false,
-            })
-            .catch(() => null);
-          const reloadToken = reloadRes ? extractToken(readSetCookies(reloadRes)) : undefined;
-          if (reloadToken && kvStore) {
-            await kvStore.set(SESSION_KEY, { token: reloadToken, ts: Date.now(), baseUrl });
-          }
-          return reloadToken;
-        }
-      } catch {}
-    }
-  } catch (err: any) {
-    console.log("Mobile ad verification notice:", err?.message || err);
-  }
+  } catch {}
   return undefined;
 };
 
-// One session serves every OTT: the scope travels in the ott=/studio= cookies
-// of each request, as in CNCVerse. So all seven providers share one unlock.
-const unlockSharedSession = (
+/**
+ * Shows the site's advert page and waits for the user to complete it. The app
+ * shares one window and its answer between all seven providers.
+ */
+const askUserForSession = async (
   providerContext: ProviderContext,
-  baseUrl: string
+  baseUrl: string,
+  ask: Ask,
+  rejectedCookie?: string
 ): Promise<string | undefined> => {
-  const key = baseUrl;
-  let promise = unlockLocks.get(key);
-  if (!promise) {
-    promise = unlockNetMirrorMobileSession(providerContext, baseUrl, "nf").finally(() => {
-      unlockLocks.delete(key);
+  let result: any;
+  try {
+    result = await providerContext.openWebView(`${baseUrl}/mobile/home?app=1`, {
+      title: "Open today's advert",
+      description:
+        "This site asks for one advert a day. Tap its button, keep the advert open in your browser for 20 seconds, then come back here.",
+      userAgent: PAGE_UA,
+      waitForCookie: "t_hash_t",
+      blockedText: "We Need Support",
+      openLinksInBrowser: true,
+      timeoutMs: 300000,
+      reuseMs: TOKEN_TTL,
+      askAgainMs: ASK_AGAIN,
+      rejectedCookie,
     });
-    unlockLocks.set(key, promise);
+  } catch (err: any) {
+    console.log("Advert page closed:", err?.message || err);
+    return undefined;
   }
-  return promise;
+  const token = usableSessionToken(result?.cookieMap?.t_hash_t);
+  if (!token) return undefined;
+
+  const landed = String(result.url || "").match(/^https?:\/\/[^/]+/)?.[0] || "";
+  const moved = SITE_ORIGIN.test(landed) && landed !== baseUrl;
+  try {
+    if (moved) await providerContext.kvStore?.set(MOVED_BASE_KEY, {
+      from: DEFAULT_NET_MIRROR_BASE_URL,
+      to: landed,
+    });
+    await providerContext.kvStore?.set(SESSION_KEY, {
+      token,
+      ts: Date.now(),
+      baseUrl: moved ? landed : baseUrl,
+    });
+  } catch {}
+  return token;
 };
 
+const hasSession = (cookies: string) => /(?:^|; )t_hash_t=[^;]+/.test(cookies);
+
+class AdvertNeededError extends Error {
+  constructor() {
+    super("The site needs today's advert first. Try again, then open the advert on the page that appears.");
+    this.name = "AdvertNeededError";
+  }
+}
+
+/** The Cookie header of a request; without t_hash_t when there is no session. */
 export const getNetMirrorCookie = async (
   providerContext: ProviderContext,
   ott: NetMirrorOtt,
-  unlockIfMissing = true,
-  options?: StudioOptions
+  ask: Ask,
+  options?: StudioOptions,
+  rejectedCookies = ""
 ): Promise<string> => {
-  const { kvStore } = providerContext;
   const baseUrl = await getNetMirrorBaseUrl(providerContext);
-  const ottCookie = options?.ottCookie || prefixToOtt(ott);
-
-  let token: string | undefined;
-  try {
-    const manual = usableSessionToken(await kvStore?.get<string>("t_hash_t"));
-    const cached = await kvStore?.get<CachedToken>(SESSION_KEY);
-    if (manual) {
-      token = manual;
-    } else if (cached?.baseUrl === baseUrl && Date.now() - cached.ts < TOKEN_TTL) {
-      token = usableSessionToken(cached.token);
-      // Renew well before the 12h expiry, in the background, so a returning
-      // user never sits through the ~30s ad verification.
-      if (token && unlockIfMissing && Date.now() - cached.ts > TOKEN_REFRESH_AFTER) {
-        unlockSharedSession(providerContext, baseUrl).catch(() => {});
-      }
-    }
-  } catch {}
-
-  if (!token && unlockIfMissing) {
-    token = await unlockSharedSession(providerContext, baseUrl);
+  const rejected = rejectedCookies.match(/(?:^|; )t_hash_t=([^;]+)/)?.[1];
+  let token = await savedToken(providerContext, baseUrl);
+  if (token && token === rejected) token = undefined;
+  if (!token && ask !== "never") {
+    token = await askUserForSession(providerContext, baseUrl, ask, rejected);
   }
-
-  const parts = [
+  return [
     token ? `t_hash_t=${token}` : "",
     "hd=on",
-    `ott=${ottCookie}`,
+    `ott=${options?.ottCookie || prefixToOtt(ott)}`,
     options?.studioCookie ? `studio=${options.studioCookie}` : "",
-  ].filter(Boolean);
-  return parts.join("; ");
+  ].filter(Boolean).join("; ");
 };
 
 /**
- * Makes sure the shared session is usable for the next few hours. The app
- * calls this at launch, so the ~35s server-side ad verification runs in the
- * background instead of while the user waits for a home page or a video.
+ * Runs `request` with the user's session. `request` returns undefined when the
+ * site no longer accepts it; the user is then asked once more.
  */
-export const ensureNetMirrorSession = async (
-  providerContext: ProviderContext
-): Promise<boolean> => {
-  const { kvStore } = providerContext;
-  const baseUrl = await getNetMirrorBaseUrl(providerContext);
-  try {
-    if (usableSessionToken(await kvStore?.get<string>("t_hash_t"))) return true;
-    const cached = await kvStore?.get<CachedToken>(SESSION_KEY);
-    if (cached?.baseUrl === baseUrl && usableSessionToken(cached.token) &&
-        Date.now() - cached.ts < TOKEN_REFRESH_AFTER) {
-      return true;
-    }
-  } catch {}
-  return Boolean(await unlockSharedSession(providerContext, baseUrl));
+const withSession = async <T>(
+  args: EngineArgs,
+  ask: Ask,
+  request: (cookies: string, baseUrl: string) => Promise<T | undefined>
+): Promise<T> => {
+  let rejected = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const cookies = await getNetMirrorCookie(
+      args.providerContext, args.prefix, ask, args.studio, rejected
+    );
+    if (!hasSession(cookies)) break;
+    if (args.signal?.aborted) throw new Error("canceled");
+    // Read after asking: the site may have moved.
+    const value = await request(cookies, await getNetMirrorBaseUrl(args.providerContext));
+    if (value !== undefined) return value;
+    rejected = cookies;
+  }
+  throw new AdvertNeededError();
 };
 
-export const invalidateNetMirrorSession = async (
-  providerContext: ProviderContext,
-  ottCookie: string
-) => {
-  try {
-    await providerContext.kvStore.delete(SESSION_KEY);
-  } catch {}
-};
+const isInvalidUser = (data: any) =>
+  data?.status === "n" && /invalid user/i.test(String(data?.error || ""));
+
+/** Whether a session is ready. Used at launch, so it never opens the page. */
+export const hasNetMirrorSession = async (
+  providerContext: ProviderContext
+): Promise<boolean> =>
+  Boolean(await savedToken(providerContext, await getNetMirrorBaseUrl(providerContext)));
 
 export const resolveNewTvApiBase = async (
   providerContext: ProviderContext
@@ -445,9 +349,6 @@ interface EngineArgs {
   studio?: StudioOptions;
 }
 
-const engineCookies = (args: EngineArgs, unlockIfMissing = true) =>
-  getNetMirrorCookie(args.providerContext, args.prefix, unlockIfMissing, args.studio);
-
 const pathFor = (prefix: NetMirrorOtt) => (prefix ? `${prefix}/` : "");
 
 export const netMirrorSearch = async ({
@@ -469,21 +370,27 @@ export const netMirrorSearch = async ({
   try {
     if (page > 1) return [];
     const { axios } = providerContext;
-    const baseUrl = await getNetMirrorBaseUrl(providerContext);
     const query = searchQuery?.trim();
     if (!query) return [];
 
-    const cookies = await engineCookies({ providerContext, prefix, studio });
-    const t = Math.round(Date.now() / 1000);
-    const url = `${baseUrl}/mobile/${pathFor(prefix)}search.php?s=${encodeURIComponent(query)}&t=${t}`;
+    const data = await withSession(
+      { providerContext, prefix, signal, studio },
+      "never",
+      async (cookies, baseUrl) => {
+        const t = Math.round(Date.now() / 1000);
+        const url = `${baseUrl}/mobile/${pathFor(prefix)}search.php?s=${encodeURIComponent(query)}&t=${t}`;
+        const res = await axios.get(url, {
+          signal,
+          headers: getNetMirrorMobileHeaders(baseUrl, cookies),
+          timeout: TIMEOUT,
+        });
+        return isInvalidUser(res.data) ? undefined : res.data || {};
+      }
+    );
 
-    const res = await axios.get(url, {
-      signal,
-      headers: getNetMirrorMobileHeaders(baseUrl, cookies),
-      timeout: TIMEOUT,
-    });
-
-    const results = res.data?.searchResult || [];
+    // With nothing found the site lists its own top searches instead.
+    if (data.status === "n" && /top searches/i.test(data.head || "")) return [];
+    const results = data.searchResult || [];
     return results
       .filter((item: any) => item?.id)
       .map((item: any) => {
@@ -498,6 +405,7 @@ export const netMirrorSearch = async ({
         };
       });
   } catch (err) {
+    if (err instanceof AdvertNeededError) return [];
     console.error(`netMirrorSearch error [${prefix}]:`, err);
     return [];
   }
@@ -616,8 +524,8 @@ const parseHtmlTrays = (html: string, cheerio: any): HomeTray[] => {
 
 /**
  * Home rows are kept on the device, so a provider's home page renders at once
- * even when the shared session has expired and the ~35s ad verification has to
- * run again. Stale rows are refreshed in the background.
+ * even when the shared session has expired. Stale rows are refreshed in the
+ * background while there is a session.
  */
 const SAVED_HOME_PREFIX = "nm_home_v1:";
 const SAVED_HOME_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -629,11 +537,12 @@ const refreshHomeTrays = (
   studio: StudioOptions | undefined,
   baseUrl: string,
   cacheKey: string,
+  ask: Ask,
   signal?: AbortSignal
 ): Promise<HomeTray[]> => {
   let promise = homeRefreshes.get(cacheKey);
   if (!promise) {
-    promise = fetchHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, signal)
+    promise = fetchHomeTrays(providerContext, prefix, studio, cacheKey, ask, signal)
       .then(async (trays) => {
         try {
           await providerContext.kvStore?.set(SAVED_HOME_PREFIX + cacheKey, {
@@ -673,31 +582,25 @@ export const getCachedHomeTrays = async (
   if (cached) {
     if (Date.now() - cached.timestamp >= TRAY_TTL) {
       // Not tied to the caller's signal: leaving the screen must not waste it.
-      refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey).catch(() => {});
+      refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, "never").catch(() => {});
     }
     return cached.trays;
   }
-  return refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, signal);
+  return refreshHomeTrays(providerContext, prefix, studio, baseUrl, cacheKey, "now", signal);
 };
 
 const fetchHomeTrays = async (
   providerContext: ProviderContext,
   prefix: NetMirrorOtt,
   studio: StudioOptions | undefined,
-  baseUrl: string,
   cacheKey: string,
+  ask: Ask,
   signal?: AbortSignal
 ): Promise<HomeTray[]> => {
   const ottCookie = studio?.ottCookie || prefixToOtt(prefix);
   const { axios, cheerio } = providerContext;
-  const url = `${baseUrl}/mobile/home?app=1`;
-  const fetchHome = async () => {
-    const cookies = await getNetMirrorCookie(providerContext, prefix, true, studio);
-    if (signal?.aborted) throw new Error("Catalog request canceled");
-    if (!/(?:^|; )t_hash_t=[^;]+/.test(cookies)) {
-      throw new Error("Could not start a catalog session. Try again.");
-    }
-    const res = await axios.get(url, {
+  const fetchHome = async (cookies: string, baseUrl: string) => {
+    const res = await axios.get(`${baseUrl}/mobile/home?app=1`, {
       signal,
       withCredentials: false,
       headers: {
@@ -711,15 +614,13 @@ const fetchHomeTrays = async (
       },
       timeout: 10000,
     });
-    return typeof res.data === "string" ? res.data : "";
+    const html = typeof res.data === "string" ? res.data : "";
+    const isAdvertPage = html.includes("data-addhash") && !parseHtmlTrays(html, cheerio).length;
+    return isAdvertPage ? undefined : html;
   };
 
   {
-    let html = await fetchHome();
-    if (html.includes("data-addhash") && !parseHtmlTrays(html, cheerio).length) {
-      await invalidateNetMirrorSession(providerContext, ottCookie);
-      html = await fetchHome();
-    }
+    const html = await withSession({ providerContext, prefix, signal, studio }, ask, fetchHome);
     // The home endpoint can return Netflix even with a session cookie. The
     // poster paths identify the OTT, and the spotlight identifies each studio.
     const spotlight = html.match(/\/mobile\/img\/(pv|pixar|starwars|marvel)-bg\.jpg\b/i)?.[1];
@@ -763,15 +664,15 @@ export const netMirrorGetPosts = async ({
   try {
     if (page > 1) return [];
     const { axios } = providerContext;
-    const baseUrl = await getNetMirrorBaseUrl(providerContext);
     const prefixPath = pathFor(prefix);
     const t = Math.round(Date.now() / 1000);
     const cleanFilter = (filter || "").trim().toLowerCase();
     const trays = await getCachedHomeTrays(providerContext, prefix, studio, signal);
+    const baseUrl = await getNetMirrorBaseUrl(providerContext);
     const matchedTray = trays.find((tray) => tray.title.toLowerCase() === cleanFilter);
     if (!matchedTray) return [];
 
-    const cookies = await engineCookies({ providerContext, prefix, studio }, false);
+    const cookies = await getNetMirrorCookie(providerContext, prefix, "never", studio);
     const saved = await loadSavedTitles(providerContext);
     let learned = 0;
     const posts = await Promise.all(matchedTray.items.map(async ({ id, alt, image }) => {
@@ -820,7 +721,6 @@ export const netMirrorGetMeta = async ({
   studio?: StudioOptions;
 }): Promise<Info> => {
   const { axios } = providerContext;
-  const baseUrl = await getNetMirrorBaseUrl(providerContext);
 
   let id = "";
   let prefix: NetMirrorOtt = defaultPrefix;
@@ -846,7 +746,6 @@ export const netMirrorGetMeta = async ({
     id = link;
   }
 
-  const cookies = await engineCookies({ providerContext, prefix, studio });
   const prefixPath = pathFor(prefix);
   const t = Math.round(Date.now() / 1000);
 
@@ -861,11 +760,17 @@ export const netMirrorGetMeta = async ({
   const linkList: Link[] = [];
 
   try {
-    const res = await axios.get(
-      `${baseUrl}/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
-      { headers: getNetMirrorMobileHeaders(baseUrl, cookies), timeout: TIMEOUT }
+    const data = await withSession(
+      { providerContext, prefix, studio },
+      "now",
+      async (cookies, baseUrl) => {
+        const res = await axios.get(
+          `${baseUrl}/mobile/${prefixPath}post.php?id=${id}&t=${t}`,
+          { headers: getNetMirrorMobileHeaders(baseUrl, cookies), timeout: TIMEOUT }
+        );
+        return isInvalidUser(res.data) ? undefined : res.data || null;
+      }
     );
-    const data = res.data;
 
     if (data) {
       title = data.title || title;
@@ -903,6 +808,7 @@ export const netMirrorGetMeta = async ({
       }
     }
   } catch (err) {
+    if (err instanceof AdvertNeededError) throw err;
     console.error(`netMirrorGetMeta post.php error [${prefix}]:`, err);
   }
 
@@ -946,7 +852,6 @@ export const netMirrorGetEpisodes = async ({
   studio?: StudioOptions;
 }): Promise<EpisodeLink[]> => {
   const { axios } = providerContext;
-  const baseUrl = await getNetMirrorBaseUrl(providerContext);
   const t = Math.round(Date.now() / 1000);
 
   let sid = seasonId;
@@ -970,7 +875,9 @@ export const netMirrorGetEpisodes = async ({
     if (parts[4]) seasonNumber = parseInt(parts[4], 10) || 1;
   }
 
-  const cookies = await engineCookies({ providerContext, prefix, studio });
+  const cookies = await getNetMirrorCookie(providerContext, prefix, "now", studio);
+  if (!hasSession(cookies)) throw new AdvertNeededError();
+  const baseUrl = await getNetMirrorBaseUrl(providerContext);
   const prefixPath = pathFor(prefix);
   const episodeList: EpisodeLink[] = [];
 
@@ -1086,7 +993,6 @@ export const netMirrorGetStream = async ({
   studio?: StudioOptions;
 }): Promise<Stream[]> => {
   const { axios } = providerContext;
-  const baseUrl = await getNetMirrorBaseUrl(providerContext);
 
   let id = rawId;
   let prefix = defaultPrefix;
@@ -1105,16 +1011,20 @@ export const netMirrorGetStream = async ({
     }
   }
 
-  const ottCookie = studio?.ottCookie || prefixToOtt(prefix);
   const serverName = prefix === "pv" ? "Prime Video" : prefix === "hs" ? "Disney+/Hotstar" : "Netflix";
   const streamLinks: Stream[] = [];
 
   if (!title) {
+    const baseUrl = await getNetMirrorBaseUrl(providerContext);
     const cachedTitle = titleCache.get(`${homeScopeKey(baseUrl, prefix, studio)}:${id}`);
     if (cachedTitle) title = cachedTitle;
   }
 
-  const buildStreams = async (cookies: string): Promise<Stream[]> => {
+  /** undefined when the site did not accept the session. */
+  const buildStreams = async (
+    cookies: string,
+    baseUrl: string
+  ): Promise<Stream[] | undefined> => {
     const playlist = await fetchPlaylist(axios, baseUrl, prefix, id, title, cookies, signal);
     if (!playlist) return [];
 
@@ -1122,6 +1032,7 @@ export const netMirrorGetStream = async ({
     const headers = getNetMirrorHlsHeaders(baseUrl);
 
     const streams: Stream[] = [];
+    let refused = false;
     const seen = new Set<string>();
     const push = (link: string, quality: Stream["quality"], server: string) => {
       if (!link || looksAbusive(link) || seen.has(link)) return;
@@ -1143,8 +1054,11 @@ export const netMirrorGetStream = async ({
       const rawFile = source?.file;
       if (!rawFile) continue;
       // in=unknown means the server did not accept the session: these URLs
-      // only serve the 220884 teaser, so drop them and let the caller re-unlock.
-      if (/[?&]in=unknown\b/i.test(rawFile)) continue;
+      // only serve the 220884 teaser, so the user has to open the advert again.
+      if (/[?&]in=unknown\b/i.test(rawFile)) {
+        refused = true;
+        continue;
+      }
       const sourceUrl = resolveUrl(rawFile, baseUrl);
       const quality: Stream["quality"] =
         (rawFile.match(/[?&]q=(\d{3,4})p/)?.[1] as Stream["quality"]) ||
@@ -1154,22 +1068,15 @@ export const netMirrorGetStream = async ({
       const label = String(source?.label || "Auto").trim() || "Auto";
       push(sourceUrl, quality, `${serverName} ${label}`);
     }
-    return streams;
+    return streams.length === 0 && refused ? undefined : streams;
   };
 
   try {
-    let cookies = await getNetMirrorCookie(providerContext, prefix, true, studio);
-    let streams = await buildStreams(cookies);
-
-    // A stale/unscoped token makes the CDN serve the 220884 abuse asset.
-    if (streams.length === 0) {
-      await invalidateNetMirrorSession(providerContext, ottCookie);
-      cookies = await getNetMirrorCookie(providerContext, prefix, true, studio);
-      streams = await buildStreams(cookies);
-    }
-
-    streamLinks.push(...streams);
+    streamLinks.push(
+      ...(await withSession({ providerContext, prefix, signal, studio }, "now", buildStreams))
+    );
   } catch (err) {
+    if (err instanceof AdvertNeededError) throw err;
     console.log(`NetMirror playlist flow failed for ${id}:`, err);
   }
 

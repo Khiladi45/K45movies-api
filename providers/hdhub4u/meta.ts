@@ -149,7 +149,10 @@ export const getMeta = async function ({
               .match(/\b(480p|720p|1080p|2160p)\b/i)?.[0] || "";
           const movieLinks = $(element).attr("href");
           const title = $(element).text();
-          if (movieLinks) {
+          if (movieLinks && /hubdrive\.[a-z]+\/packs\//i.test(movieLinks)) {
+            // A season pack: one file per episode, listed on its own page.
+            links.push({ episodesLink: movieLinks, quality: quality, title: title });
+          } else if (movieLinks) {
             links.push({
               directLinks: [
                 { link: movieLinks, title: "Movie", type: "movie" },

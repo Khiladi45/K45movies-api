@@ -112,15 +112,32 @@ export async function getPosts({
     const document = await loadMovieswoodPage(url.href, providerContext, signal);
     const $ = providerContext.cheerio.load(document.html);
     const posts = new Map<string, Post>();
+    // Newer sections put each film in a card carrying its details as JSON.
+    $("[data-movie]").each((_i, el) => {
+      try {
+        const movie = JSON.parse($(el).attr("data-movie") || "");
+        const link = httpUrl(movie.url, document.url);
+        if (!movie.title || !link || new URL(link).origin !== new URL(document.url).origin) return;
+        const title = movie.year ? `${movie.title} (${movie.year})` : String(movie.title);
+        posts.set(link, { title, link, image: httpUrl(movie.poster, document.url) || "" });
+      } catch {
+        // An unreadable card is left to the title links below.
+      }
+    });
     $("a[href]").each((_i, el) => {
       const anchor = $(el);
-      const title = anchor.text().replace(/\s+/g, " ").trim();
+      // A third layout keeps the name and the year in separate elements.
+      const name = anchor.find(".card-name").text().replace(/\s+/g, " ").trim();
+      const year = anchor.find(".card-meta span").first().text().trim();
+      const title = name
+        ? /^\d{4}$/.test(year) ? `${name} (${year})` : ""
+        : anchor.text().replace(/\s+/g, " ").trim();
       if (!/\(\d{4}\)/.test(title)) return;
       const link = httpUrl(anchor.attr("href"), document.url);
-      if (!link || new URL(link).origin !== new URL(document.url).origin) return;
+      if (!link || posts.has(link) || new URL(link).origin !== new URL(document.url).origin) return;
       const image = httpUrl(anchor.find("img").attr("src"), document.url) || "";
       posts.set(link, { title, link, image });
-      if (posts.size === 50) return false;
+      if (posts.size >= 50) return false;
     });
     if (!posts.size && !$("body").clone().find("script,style").remove().end().text().trim()) {
       throw new Error("MoviesWood returned an empty catalog page.");

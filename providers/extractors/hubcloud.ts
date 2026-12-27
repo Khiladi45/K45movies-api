@@ -76,6 +76,11 @@ const genericCandidates = (html: string, $: any, base: string) => {
 
 
 
+// The app gives a whole source 30s and Gofile alone can take that long, so it
+// is waited for briefly when other links exist and longer when it is all there is.
+const GOFILE_WAIT_WITH_OTHERS_MS = 5000;
+const GOFILE_WAIT_ALONE_MS = 18000;
+
 async function resolveGofileLink(
   gofileLink: string,
   axios: any,
@@ -102,6 +107,14 @@ async function resolveGofileLink(
   }
 }
 
+/** A page only a browser can use: the app offers to open it. */
+const browserPage = (link: string) => ({
+  server: "HubCloud (download only)",
+  link,
+  type: "embed",
+  downloadOnly: true,
+});
+
 export async function hubcloudExtractor(
   link: string,
   signal: AbortSignal,
@@ -118,6 +131,14 @@ export async function hubcloudExtractor(
     // console.log("headers", headers);
     const baseUrl = link.split("/").slice(0, 3).join("/");
     const streamLinks: any[] = [];
+    const gofileLookups: Promise<void>[] = [];
+    const lookUpGofile = (href: string) => {
+      gofileLookups.push(
+        resolveGofileLink(href, axios, providerContext).then((stream) => {
+          if (stream && !streamLinks.some((s) => s.link === stream.link)) streamLinks.push(stream);
+        }),
+      );
+    };
     const openWebView = providerContext?.openWebView;
 
     let vLinkRes: any;
@@ -160,12 +181,7 @@ export async function hubcloudExtractor(
     const vLinkGofileBtns = $vLink("a[href*='gofile.io']");
     for (const el of vLinkGofileBtns) {
       const gfHref = $vLink(el).attr("href");
-      if (gfHref) {
-        const gfStream = await resolveGofileLink(gfHref, axios, providerContext);
-        if (gfStream && !streamLinks.some((s) => s.link === gfStream.link)) {
-          streamLinks.push(gfStream);
-        }
-      }
+      if (gfHref) lookUpGofile(gfHref);
     }
 
     let vcloudLink =
@@ -179,12 +195,7 @@ export async function hubcloudExtractor(
     }
 
     // If vcloudLink is directly a Gofile URL
-    if (vcloudLink?.includes("gofile.io")) {
-      const gfStream = await resolveGofileLink(vcloudLink, axios, providerContext);
-      if (gfStream && !streamLinks.some((s) => s.link === gfStream.link)) {
-        streamLinks.push(gfStream);
-      }
-    }
+    if (vcloudLink?.includes("gofile.io")) lookUpGofile(vcloudLink);
 
     let vcloudText = "";
     if (vcloudLink && !vcloudLink.includes("gofile.io") && vcloudLink !== link) {
@@ -219,11 +230,20 @@ export async function hubcloudExtractor(
     const $ = cheerio.load(vcloudText);
     // console.log("vcloudRes", $.text());
 
+    // The download page's own menu and helper buttons are not files.
+    const isPageLink = (url: string) =>
+      url === link ||
+      url === vcloudLink ||
+      /^https?:\/\/[^/?#]+\/?$/.test(url) ||
+      /\/(drive|box)\/(admin|zd)|\/tg\/go|\/play4u\/|\/hubcloud\.php|\/\/(t\.me|telegram\.(me|dog))\//i.test(url);
+
     const linkClass = $(".btn-success.btn-lg.h6,.btn-danger,.btn-secondary,.btn,.download-btn,a[href]");
     for (const element of linkClass) {
       const itm = $(element);
-      let link = itm.attr("href") || itm.attr("data-url") || itm.attr("data-href") || "";
-      if (!/^https?:\/\//i.test(link)) link = absoluteHref(link, vcloudLink || link);
+      const href = itm.attr("href") || itm.attr("data-url") || itm.attr("data-href") || "";
+      if (!href || href.startsWith("#")) continue;
+      let link = /^https?:\/\//i.test(href) ? href : absoluteHref(href, vcloudLink);
+      if (isPageLink(link)) continue;
 
       switch (true) {
         case link?.includes("pixeld"):
@@ -304,6 +324,7 @@ export async function hubcloudExtractor(
             if (newLink.includes("?link=")) {
               newLink = newLink.split("?link=")[1] || newLink;
             }
+            if (isPageLink(newLink)) break;
 
             streamLinks.push({
               server: "GDrive (download only)",
@@ -316,14 +337,7 @@ export async function hubcloudExtractor(
           break;
 
         case link?.includes("gofile.io"):
-          try {
-            const gfStream = await resolveGofileLink(link, axios, providerContext);
-            if (gfStream && !streamLinks.some((s) => s.link === gfStream.link)) {
-              streamLinks.push(gfStream);
-            }
-          } catch (error) {
-            console.log("hubcloudExtractor error in gofile link: ", error);
-          }
+          lookUpGofile(link);
           break;
 
         case link?.includes("cloudflarestorage"):
@@ -349,6 +363,14 @@ export async function hubcloudExtractor(
           }
           break;
       }
+    }
+
+    if (gofileLookups.length) {
+      const others = streamLinks.some((s) => !/download only/i.test(s.server));
+      await Promise.race([
+        Promise.all(gofileLookups),
+        new Promise((resolve) => setTimeout(resolve, others ? GOFILE_WAIT_WITH_OTHERS_MS : GOFILE_WAIT_ALONE_MS)),
+      ]);
     }
 
     let preferredServer = "auto";
@@ -403,14 +425,18 @@ export async function hubcloudExtractor(
 
 
     if (!streamLinks.length) {
-      const fallback = genericCandidates(vcloudText || vLinkText, $, baseUrl)[0] || link;
-      console.warn("hubcloudExtractor: no direct stream found; returning iframe fallback", fallback);
-      return [{ server: "HubCloud Embed", link: fallback, type: "iframe" }];
+      // A file address written into the page's script is still playable.
+      const file = genericCandidates(vcloudText || vLinkText, $, baseUrl).find((url) =>
+        /r2\.dev|cloudflarestorage/i.test(url),
+      );
+      if (file) return [{ server: "HubCloud", link: file, type: "mkv" }];
+      console.warn("hubcloudExtractor: no direct stream found; the page needs a browser", link);
+      return [browserPage(link)];
     }
     console.log("streamLinks", streamLinks);
     return streamLinks;
   } catch (error: any) {
-    console.warn("hubcloudExtractor failed; returning iframe fallback:", error?.message || error);
-    return [{ server: "HubCloud Embed", link, type: "iframe" }];
+    console.warn("hubcloudExtractor failed; the page needs a browser:", error?.message || error);
+    return [browserPage(link)];
   }
 }

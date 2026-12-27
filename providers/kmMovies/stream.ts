@@ -1,5 +1,6 @@
 import { ProviderContext, Stream } from "../types";
 import { gofileExtractor } from "../extractors/gofile";
+import { getWithCheck } from "./verify";
 import { hubcloudExtractor } from "../extractors/hubcloud";
 
 const headers = {
@@ -99,36 +100,10 @@ async function getWithWAF(
   axios: any,
   openWebView: any,
 ): Promise<any> {
-  const baseUrl = url.split("/").slice(0, 3).join("/");
-  const requestHeaders = { ...headers, Referer: baseUrl };
-  try {
-    if (new URL(url).hostname.includes("magiclinks")) {
-      return await getMagicLinksPage(url, requestHeaders);
-    }
-    return await axios.get(url, {
-      headers: requestHeaders,
-      responseType: "text",
-    });
-  } catch (error: any) {
-    if (error.response?.status === 403 && openWebView) {
-      console.log(`WAF detected (403) for ${url}, using solver...`);
-      const wafResult = await openWebView(baseUrl, {
-        title: "Solve the captcha below and click done",
-        description: "Required to bypass anti-bot protection.",
-        headers: { ...headers, Referer: baseUrl },
-        waitForCookie: "cf_clearance",
-      });
-      return await axios.get(url, {
-        headers: {
-          ...headers,
-          Referer: baseUrl,
-          Cookie: wafResult.cookies || wafResult.cookie,
-        },
-        responseType: "text",
-      });
-    }
-    throw error;
+  if (new URL(url).hostname.includes("magiclinks")) {
+    return getMagicLinksPage(url, { ...headers, Referer: url.split("/").slice(0, 3).join("/") });
   }
+  return getWithCheck(url, axios, openWebView, headers, { responseType: "text" });
 }
 
 function extractDownloadLinks($: any): { server: ServerName; link: string }[] {

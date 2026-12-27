@@ -219,6 +219,18 @@ export interface ProviderType {
 // Options to customize the WAF-solving WebView dialog.
 // Options to customize the WAF-solving WebView dialog.
 export interface OpenWebViewOptions {
+  /** Browser identity of the window, for its page and the page's own requests. */
+  userAgent?: string;
+  /** Text the page shows until the user has completed it. */
+  blockedText?: string;
+  /** Links the page opens in a new window go to the phone's browser. */
+  openLinksInBrowser?: boolean;
+  /** Reuse an answer the user gave within this time instead of asking again. */
+  reuseMs?: number;
+  /** A cookie value the site has stopped accepting: never reused. */
+  rejectedCookie?: string;
+  /** After the user closes the window, do not reopen it for this long. */
+  askAgainMs?: number;
   // Title shown in the dialog header.
   title?: string;
   // Helper text shown under the title.

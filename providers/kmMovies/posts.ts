@@ -1,6 +1,7 @@
 import { Post, ProviderContext } from "../types";
 import { getBaseUrl } from "../getBaseUrl";
 import { throwProviderError } from "../providerErrors";
+import { getWithCheck } from "./verify";
 
 const defaultHeaders = {
   "User-Agent":
@@ -10,32 +11,6 @@ const defaultHeaders = {
   Pragma: "no-cache",
   "Cache-Control": "no-cache",
 };
-
-async function getWithWAF(
-  url: string,
-  axios: any,
-  openWebView: any,
-  headers: any,
-): Promise<any> {
-  const baseUrl = url.split("/").slice(0, 3).join("/");
-  try {
-    return await axios.get(url, { headers: { ...headers, Referer: baseUrl } });
-  } catch (error: any) {
-    if (error.response?.status === 403 && openWebView) {
-      console.log(`WAF detected (403) for ${url}, using solver...`);
-      const wafResult = await openWebView(baseUrl, {
-        title: "Solve the captcha below and click done",
-        description: "Required to bypass anti-bot protection.",
-        headers: { ...headers, Referer: baseUrl },
-        waitForCookie: "cf_clearance",
-      });
-      return await axios.get(url, {
-        headers: { ...headers, Referer: baseUrl, Cookie: wafResult.cookie },
-      });
-    }
-    throw error;
-  }
-}
 
 // --- Normal catalog posts ---
 export async function getPosts({
@@ -108,7 +83,7 @@ async function fetchPosts({
     }
 
     const { axios, cheerio, openWebView } = providerContext;
-    const res = await getWithWAF(url, axios, openWebView, defaultHeaders);
+    const res = await getWithCheck(url, axios, openWebView, defaultHeaders);
     const $ = cheerio.load(res.data || "");
 
     const resolveUrl = (href: string) =>

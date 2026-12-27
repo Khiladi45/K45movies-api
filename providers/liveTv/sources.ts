@@ -454,6 +454,60 @@ export async function fetchChannelsForFilter(
   return loadTvGarden("in", providerContext, signal);
 }
 
+/**
+ * A test for "this title has one of these words". Whole words only, so "ten" is
+ * Sony Ten and not Entertainment; a word run together with "tv" or a number
+ * counts too (SunTV, Zee5). The app sorts channels into its sections with the
+ * same rule (src/DragoTv/providers.ts).
+ */
+export function wordMatcher(words: string[]): (title: string) => boolean {
+  const wanted = words
+    .map(word => word.trim().toLowerCase().replace(/[^a-z0-9 ]+/g, ""))
+    .filter(Boolean);
+  if (!wanted.length) return () => false;
+  const pattern = new RegExp(` (?:${wanted.join("|")})(?:tv|\\d+)? `);
+  return title =>
+    pattern.test(
+      ` ${title.toLowerCase().replace(/^[^|]*\|/, "").replace(/[^a-z0-9]+/g, " ").trim()} `,
+    );
+}
+
+/** Every channel of the Indian lists whose name has one of the words. */
+export async function findChannelsByWords(
+  words: string[],
+  providerContext: ProviderContext,
+  signal?: AbortSignal,
+): Promise<ChannelEntry[]> {
+  const matches = wordMatcher(words);
+  const clown = async () => {
+    let raw = getCached<string>("raw:clown");
+    if (!raw) {
+      raw = await fetchText(URLS.clown, providerContext, signal, 25000);
+      setCached("raw:clown", raw);
+    }
+    return mergeParsedSources(
+      "clown",
+      "Clown IPTV",
+      scanLargeM3U(raw, { region: "IN", match: matches, limit: 600 }),
+    );
+  };
+  const settled = await Promise.allSettled([
+    loadM3USource("sunxt", "Sun NXT", URLS.sunxt, providerContext, signal, false),
+    loadM3USource("playbox", "PlayBox TV", URLS.playbox, providerContext, signal, true),
+    loadM3USource("dangal", "DangalPlay", URLS.dangal, providerContext, signal, true),
+    loadM3USource("sony", "Sony Sports", URLS.sony, providerContext, signal, false),
+    loadTvGarden("in", providerContext, signal),
+    loadM3USource("iptvorg:country:in", "IPTV-Org (IN)", URLS.iptvCountry("in"), providerContext, signal, false),
+    clown(),
+  ]);
+  const out: ChannelEntry[] = [];
+  for (const result of settled) {
+    if (result.status !== "fulfilled") continue;
+    out.push(...result.value.filter(entry => matches(entry.title)));
+  }
+  return out;
+}
+
 export async function searchAllSources(
   query: string,
   providerContext: ProviderContext,

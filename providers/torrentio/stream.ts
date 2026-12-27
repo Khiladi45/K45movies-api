@@ -2,6 +2,8 @@ import { Stream, ProviderContext, SkipInterval } from "../types";
 import { throwProviderError } from "../providerErrors";
 import { fetchTheIntroDbSkipTimings } from "../theintrodb";
 
+class TorrentsOnlyError extends Error {}
+
 const languageCodes = [
   ["MULTI", "MULTI"],
   ["DUAL", "DUAL"],
@@ -330,8 +332,14 @@ export const getStream = async ({
 
     console.log(`Torrentio streams (${filteredStreams.length}/${streams.length} allowed for quality=${qualityFilter}):`, filteredStreams);
 
+    // Without a debrid account every result is a torrent, which the app drops.
+    if (filteredStreams.length && filteredStreams.every((s) => s.type === "torrent")) {
+      throw new TorrentsOnlyError("Torrentio has only torrents for this title, and this app cannot play torrents.");
+    }
+
     return filteredStreams;
   } catch (err) {
+    if (err instanceof TorrentsOnlyError) throw err;
     throwProviderError("Torrentio", "stream", err);
   }
 };
